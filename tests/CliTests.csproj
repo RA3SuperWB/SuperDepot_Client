@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>SuperDepot.Client.Tests</AssemblyName>
+    <IsTestProject>true</IsTestProject>
+    <PublishAot>false</PublishAot>
+    <SelfContained>false</SelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\src\SuperDepot.Client.csproj" />
+    <ProjectReference Include="..\sdk\src\SuperDepot.csproj" />
+  </ItemGroup>
+</Project>

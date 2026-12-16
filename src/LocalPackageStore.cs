@@ -3,69 +3,108 @@ using SuperDepot;
 namespace SuperDepot.Client;
 
 /// <summary>
-/// Filesystem-backed <see cref="IPackageStore"/> for local/offline use.
-/// Layout: {root}/packages/{key} (raw zip bytes), {root}/index/{key}.sha256 (digest text).
-/// Key may use '/' segments (e.g. demo/score); '..' and absolute forms are rejected.
-/// Remote R2 access uses <see cref="R2PackageStore"/> with an explicit config file instead.
+/// Filesystem store with the same object keys as R2:
+/// definitions/{key}.json, packages/{key}/{version}, index/{key}/{version}.sha256.
+/// Creates are exclusive. Existing bytes are never replaced.
 /// </summary>
-sealed class LocalPackageStore : IPackageStore
+sealed class LocalPackageStore : IObjectStore
 {
     readonly string _root;
 
     public LocalPackageStore(string root)
     {
+        if (string.IsNullOrWhiteSpace(root))
+            throw new ArgumentException("存储目录不能为空", nameof(root));
         _root = Path.GetFullPath(root);
-        Directory.CreateDirectory(Path.Combine(_root, "packages"));
-        Directory.CreateDirectory(Path.Combine(_root, "index"));
     }
 
-    string Resolve(string area, string key, string? suffix = null)
+    public Task<ObjectRead> ReadAsync(string objectKey, CancellationToken token = default)
     {
-        if (string.IsNullOrWhiteSpace(key))
-            throw new ArgumentException("存储键不能为空", nameof(key));
-        var parts = key.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 0 || parts.Any(p => p is "." or ".." || p.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
-            throw new ArgumentException("存储键含非法路径段", nameof(key));
+        token.ThrowIfCancellationRequested();
+        string path;
+        try { path = Map(objectKey); }
+        catch (ArgumentException ex)
+        {
+            return Task.FromResult(new ObjectRead(ObjectReadStatus.Failed, null, ex.Message));
+        }
+        if (!File.Exists(path))
+            return Task.FromResult(new ObjectRead(ObjectReadStatus.Missing, null, null));
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                return Task.FromResult(new ObjectRead(ObjectReadStatus.Failed, null, "禁止链接"));
+            return Task.FromResult(new ObjectRead(ObjectReadStatus.Found, File.ReadAllBytes(path), null));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Task.FromResult(new ObjectRead(ObjectReadStatus.Failed, null, ex.Message));
+        }
+    }
 
-        var relative = Path.Combine(parts);
-        if (suffix != null) relative += suffix;
-        var full = Path.GetFullPath(Path.Combine(_root, area, relative));
-        var areaRoot = Path.GetFullPath(Path.Combine(_root, area)) + Path.DirectorySeparatorChar;
-        if (!full.StartsWith(areaRoot, StringComparison.Ordinal))
-            throw new ArgumentException("存储键越界", nameof(key));
-        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+    public async Task<ObjectWrite> CreateAsync(string objectKey, byte[] content, string mediaType,
+        CancellationToken token = default)
+    {
+        if (content is null) throw new ArgumentNullException(nameof(content));
+        string path;
+        try { path = Map(objectKey); }
+        catch (ArgumentException ex)
+        {
+            return new ObjectWrite(ObjectWriteStatus.Failed, ex.Message);
+        }
+        if (File.Exists(path))
+            return new ObjectWrite(ObjectWriteStatus.Exists, null);
+
+        var parent = Path.GetDirectoryName(path)!;
+        try
+        {
+            Directory.CreateDirectory(parent);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new ObjectWrite(ObjectWriteStatus.Failed, "无法创建对象目录：" + ex.Message);
+        }
+
+        var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            await File.WriteAllBytesAsync(temp, content, token).ConfigureAwait(false);
+            File.Move(temp, path, overwrite: false);
+            return new ObjectWrite(ObjectWriteStatus.Created, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            TryDelete(temp);
+            if (File.Exists(path))
+                return new ObjectWrite(ObjectWriteStatus.Exists, null);
+            var blocked = ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase) ||
+                          Directory.Exists(path);
+            var detail = blocked
+                ? "路径被已有文件占用。旧版无版本对象不能当作版本包或索引：" + ex.Message
+                : ex.Message;
+            return new ObjectWrite(ObjectWriteStatus.Failed, detail);
+        }
+    }
+
+    string Map(string objectKey)
+    {
+        if (string.IsNullOrWhiteSpace(objectKey) || objectKey.IndexOf('\\') >= 0)
+            throw new ArgumentException("对象键不合法", nameof(objectKey));
+        var parts = objectKey.Split('/');
+        if (parts.Length == 0 || parts.Any(p => p.Length == 0 || p is "." or ".." ||
+            p.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
+            throw new ArgumentException("对象键不合法", nameof(objectKey));
+
+        var full = Path.GetFullPath(Path.Combine(_root, Path.Combine(parts)));
+        var root = _root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(root, StringComparison.Ordinal))
+            throw new ArgumentException("对象键越界", nameof(objectKey));
         return full;
     }
 
-    public Task<byte[]> DownloadAsync(string key, CancellationToken token = default)
+    static void TryDelete(string path)
     {
-        token.ThrowIfCancellationRequested();
-        var path = Resolve("packages", key);
-        if (!File.Exists(path))
-            throw new FileNotFoundException("本地存储中找不到该包", path);
-        return File.ReadAllBytesAsync(path, token);
-    }
-
-    public async Task UploadAsync(string key, byte[] package, CancellationToken token = default)
-    {
-        var path = Resolve("packages", key);
-        var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        await File.WriteAllBytesAsync(temp, package, token);
-        File.Move(temp, path, overwrite: true);
-    }
-
-    public async Task UpdateIndexAsync(string key, string sha256, CancellationToken token = default)
-    {
-        var path = Resolve("index", key, ".sha256");
-        var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        await File.WriteAllTextAsync(temp, sha256 + Environment.NewLine, token);
-        File.Move(temp, path, overwrite: true);
-    }
-
-    public string? TryReadDigest(string key)
-    {
-        var path = Resolve("index", key, ".sha256");
-        if (!File.Exists(path)) return null;
-        return File.ReadAllText(path).Trim();
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 }
