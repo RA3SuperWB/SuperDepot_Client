@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Must differ from SDK assembly SuperDepot (case-insensitive NuGet project name). -->
+    <AssemblyName>superdepot-cli</AssemblyName>
+    <RootNamespace>SuperDepot.Client</RootNamespace>
+    <Version>0.1.0</Version>
+    <Description>SuperDepot CLI client for Windows and macOS</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\sdk\src\SuperDepot.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,9 @@
+bin/
+obj/
+publish/
+.verify-sample/
+*.user
+*.suo
+.vs/
+.DS_Store
+*.log
