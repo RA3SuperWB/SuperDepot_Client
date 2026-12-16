@@ -66,13 +66,26 @@ async Task LocalMatrix(string root)
           File.ReadAllBytes(PackagePath(store, Version)).SequenceEqual(stored),
         "cli row3 repeat publish", repeat.Out);
 
+    var downloaded = Path.Combine(root, "downloaded");
+    var got = await Run(null, "get", Key, downloaded, "--version", Version, "--store", store);
+    var files = Directory.GetFiles(downloaded, "*", SearchOption.AllDirectories)
+        .Select(p => Path.GetRelativePath(downloaded, p).Replace('\\', '/'))
+        .OrderBy(p => p, StringComparer.Ordinal).ToArray();
+    var expected = Sample().Select(f => f.Path).OrderBy(p => p, StringComparer.Ordinal).ToArray();
+    Check(got.Code == 0 && files.SequenceEqual(expected) &&
+          File.Exists(Path.Combine(downloaded, "superdepot.json")) &&
+          File.Exists(Path.Combine(downloaded, "README.md")) &&
+          File.Exists(Path.Combine(downloaded, "src/lua/score/init.lua")),
+        "cli row4 get extracts full package", got.Err + " " + string.Join(",", files));
     var imported = Path.Combine(root, "imported");
-    var got = await Run(null, "get", Key, imported, "--version", Version, "--store", store);
-    var files = Directory.GetFiles(imported, "*", SearchOption.AllDirectories)
+    var zipPath = Path.Combine(root, "for-import.zip");
+    File.WriteAllBytes(zipPath, ZipOf(Sample()));
+    var luaImport = await Run(null, "import", zipPath, imported);
+    var luaFiles = Directory.GetFiles(imported, "*", SearchOption.AllDirectories)
         .Select(p => Path.GetRelativePath(imported, p).Replace('\\', '/'))
         .OrderBy(p => p, StringComparer.Ordinal).ToArray();
-    Check(got.Code == 0 && files.SequenceEqual(new[] { "score/init.lua", "score/rank.lua" }),
-        "cli row4 import two lua files", got.Err + " " + string.Join(",", files));
+    Check(luaImport.Code == 0 && luaFiles.SequenceEqual(new[] { "score/init.lua", "score/rank.lua" }),
+        "cli row4 import only lua files", luaImport.Err + " " + string.Join(",", luaFiles));
 
     var nextSource = Path.Combine(root, "next");
     WriteTree(nextSource, Sample("1.2.1", "return 9\n"));
@@ -166,7 +179,8 @@ async Task LocalMatrix(string root)
         "cli row7 versions remain after unregister", afterVersions.Out);
     var hist = Path.Combine(root, "hist-out");
     Check((await Run(null, "get", Key, hist, "--version", "1.0.0", "--store", catalog)).Code == 0 &&
-          File.Exists(Path.Combine(hist, "score/init.lua")),
+          File.Exists(Path.Combine(hist, "superdepot.json")) &&
+          File.Exists(Path.Combine(hist, "src/lua/score/init.lua")),
         "cli row7 historical get after unregister");
     Check((await Run(null, "register", Key, "--type", "lua-library", "--store", catalog)).Code == 0,
         "cli row7 re-register");
@@ -246,7 +260,8 @@ async Task RemoteMatrix()
 
     var remoteOut = Path.Combine(root, "remote-out");
     var pull = await Run(hooks, "get", Key, remoteOut, "--version", Version, "--base-url", "https://files.test.local/cdn");
-    Check(pull.Code == 0 && File.Exists(Path.Combine(remoteOut, "score/init.lua")) &&
+    Check(pull.Code == 0 && File.Exists(Path.Combine(remoteOut, "superdepot.json")) &&
+          File.Exists(Path.Combine(remoteOut, "src/lua/score/init.lua")) &&
           !pull.Out.Contains("rw-secret-value", StringComparison.Ordinal),
         "cli row6 get without config", pull.Err);
 

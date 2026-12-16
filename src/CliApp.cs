@@ -68,7 +68,8 @@ internal static class CliApp
         var read = PackageInput.Read(positional[0], out var package);
         if (!read.IsValid) return Report(read, null);
         EnsureParentDirectory(positional[1]);
-        return Report(Depot.Import(package, positional[1], sha), $"已导入到 {Path.GetFullPath(positional[1])}");
+        return Report(Depot.Import(package, positional[1], sha),
+            $"已按 luaDir 导入到 {Path.GetFullPath(positional[1])}");
     }
 
     static async Task<int> CmdRegisterAsync(string[] args, CliHooks? hooks)
@@ -88,7 +89,8 @@ internal static class CliApp
     static async Task<int> CmdUnregisterAsync(string[] args, CliHooks? hooks)
     {
         if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 1)
-            return FailUsage("用法: superdepot-cli unregister <key> (--store <dir> | --config <file>) [--base-url <url>]");
+            return FailUsage("用法: superdepot-cli unregister <key> (--store <dir> | --config <file>) [--base-url <url>]\n" +
+                             "本地注销须使用与 register 相同的 --store；远端注销须使用 --config。省略二者会访问远端且无法注销。");
         if (!TryOpenWriteStore(options, hooks, out var store, out var modeLabel, out var error))
             return FailUsage(error!);
         using (store as IDisposable)
@@ -198,9 +200,9 @@ internal static class CliApp
         {
             options.TryGetValue("sha256", out var sha);
             EnsureParentDirectory(positional[1]);
-            var result = await Depot.DownloadAndImportAsync(store!, positional[0], version, positional[1], sha);
+            var result = await Depot.DownloadAsync(store!, positional[0], version, positional[1], sha);
             if (!result.IsValid) return Report(result, null);
-            Console.WriteLine($"已拉取并导入到 {Path.GetFullPath(positional[1])}");
+            Console.WriteLine($"已下载并解压到 {Path.GetFullPath(positional[1])}");
             Console.WriteLine(modeLabel);
             return 0;
         }
@@ -421,7 +423,8 @@ internal static class CliApp
       注册包定义（只有 key 和 type），并更新包目录。重复注册不会覆盖。不产生版本。
 
   unregister <key> (--store <dir> | --config <file>) [--base-url <url>]
-      鉴权删除定义并更新包目录。默认保留历史版本包、索引和版本目录。
+      删除定义并更新包目录。本地须带与注册相同的 --store；远端须带 --config。
+      默认保留历史版本包、索引和版本目录。
 
   validate <目录|包文件>
       校验本地目录、ZIP 或 SDPK。不写入存储。
@@ -432,21 +435,21 @@ internal static class CliApp
       已发布的版本不会被覆盖。
 
   list-packages [--store <dir>] [--base-url <url>]
-      匿名读取当前已注册包列表。不使用 --config。
+      读取当前已注册包列表。省略 --store 时匿名读远端。
 
   list-versions <key> [--store <dir>] [--base-url <url>]
-      匿名读取某包已发布版本列表，含注销后仍保留的历史版本。
+      读取某包已发布版本列表，含注销后仍保留的历史版本。
 
   registration <key> [--store <dir>] [--base-url <url>]
-      查询是否已注册。区分已注册、未注册与查询失败。
+      查询是否已注册。本地查询须带与注册相同的 --store。
 
   get <key> <destination> --version <ver> [--store <dir>] [--base-url <url>] [--sha256 <hex>]
-      按版本读取索引和完整包，校验后只导入该类型要求的文件。
+      按版本下载完整包，并按包根解压全部文件（含 superdepot.json、文档等）。
       不使用 --config。远程读取是匿名 HTTP，默认基址
       https://superdepot-files.ra3superwb.com
 
   import <目录|包文件> <destination> [--sha256 <hex>]
-      校验本地包并导入到目标新目录。
+      校验本地包后，只导入 luaDir 下的小写 .lua 文件。
 
   version
       显示客户端与运行时版本。
@@ -460,8 +463,10 @@ internal static class CliApp
   2  用法错误
 
 存储:
-  --store     本地目录。对象键与远程相同；定义与版本包只在不存在时创建，目录可覆盖。
-  --config    本机 JSON 写入凭证（不读环境变量）。
+  --store     本地仓库目录（相对当前工作目录）。注册、注销、查询、下载请用同一路径。
+              省略时 list/get/registration 访问远端公开基址；register/publish/unregister
+              则必须改用 --config。
+  --config    本机 JSON 写入凭证（不读环境变量）。用于远端 register/publish/unregister。
   --base-url  替换匿名读取基址。不能与 --store 同时使用。
   同一写入命令不能同时使用 --store 与 --config。
   旧版 packages/{key} 与 index/{key}.sha256 不能当作注册记录或版本索引。
