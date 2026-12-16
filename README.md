@@ -87,6 +87,8 @@ dotnet publish src\SuperDepot.Client.csproj -c Release -r win-x64 -o publish\win
 | `register <key> --type <type> --config <file> [--base-url <url>]` | 注册包定义并更新包目录。重复注册不覆盖，也不产生版本 |
 | `unregister <key> --config <file> [--base-url <url>]` | 鉴权注销。默认保留历史版本 |
 | `validate <目录\|包文件>` | 本地校验目录、ZIP 或 SDPK |
+| `list-types` | 列出 SDK 支持的包类型（离线） |
+| `init <目录> --type <类型>` | 生成包根 `superdepot.json`；提示确认默认字段；不覆盖 |
 | `publish <目录\|包文件> --key <key> --config <file> [--version <ver>] [--base-url <url>]` | 先读注册定义，再写入该版本的完整包并更新版本目录 |
 | `list-packages [--base-url <url>]` | 匿名列出当前已注册包 |
 | `list-versions <key> [--base-url <url>]` | 匿名列出某包已发布版本 |

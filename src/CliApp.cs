@@ -41,6 +41,8 @@ internal static class CliApp
             {
                 "validate" => CmdValidate(args[1..]),
                 "import" => CmdImport(args[1..]),
+                "list-types" => CmdListTypes(args[1..]),
+                "init" => CmdInit(args[1..]),
                 "register" => await CmdRegisterAsync(args[1..], hooks),
                 "unregister" => await CmdUnregisterAsync(args[1..], hooks),
                 "publish" => await CmdPublishAsync(args[1..], hooks),
@@ -63,6 +65,37 @@ internal static class CliApp
     {
         if (args.Length != 1) return FailUsage("用法: superdepot-cli validate <目录|包文件>");
         return Report(Depot.ValidatePath(args[0]), "校验通过");
+    }
+
+    static int CmdListTypes(string[] args)
+    {
+        if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 0)
+            return FailUsage("用法: superdepot-cli list-types");
+        if (RejectStore(options, out var storeError)) return FailUsage(storeError!);
+        if (options.Count != 0) return FailUsage("用法: superdepot-cli list-types");
+        foreach (var type in PackageIdentity.SupportedTypes)
+            Console.WriteLine(type);
+        return 0;
+    }
+
+    static int CmdInit(string[] args)
+    {
+        if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 1 ||
+            !options.TryGetValue("type", out var type))
+            return FailUsage("用法: superdepot-cli init <目录> --type <类型>");
+        if (RejectStore(options, out var storeError)) return FailUsage(storeError!);
+        if (options.Count != 1) return FailUsage("用法: superdepot-cli init <目录> --type <类型>");
+        var result = Depot.Init(positional[0], type);
+        if (!result.Succeeded)
+        {
+            var where = string.IsNullOrEmpty(result.Field) ? "" : $" ({result.Field})";
+            Console.Error.WriteLine($"{result.Code}{where}: {result.Message}");
+            return 1;
+        }
+        Console.WriteLine(result.Message);
+        if (result.ConfirmFields is { Count: > 0 })
+            Console.WriteLine("请确认并按需修改以下默认字段: " + string.Join(", ", result.ConfirmFields));
+        return 0;
     }
 
     static int CmdImport(string[] args)
@@ -390,6 +423,13 @@ internal static class CliApp
 
   validate <目录|包文件>
       校验本地目录、ZIP 或 SDPK。不写入存储。
+
+  list-types
+      列出 SDK 当前支持的包类型（离线，与校验共用同一清单）。
+
+  init <目录> --type <类型>
+      在包根生成 superdepot.json。只需目录与类型；写入默认字段并提示确认。
+      未知类型拒绝；已有清单不覆盖。
 
   publish <目录|包文件> --key <key> --config <file> [--version <ver>] [--base-url <url>]
       先读取已注册定义，再把完整包写成固实 LZMA（SDPK），并更新版本目录。

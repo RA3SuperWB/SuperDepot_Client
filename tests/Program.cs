@@ -18,11 +18,36 @@ void Check(bool ok, string name, string detail = "")
 var root = Temp();
 try
 {
+    await OfflineInitMatrix(root);
     await LocalMatrix(root);
     await RemoteMatrix();
 }
 finally { Directory.Delete(root, true); }
 Console.WriteLine($"{passed} passed");
+
+async Task OfflineInitMatrix(string root)
+{
+    var types = await Run(null, "list-types");
+    Check(types.Code == 0 && types.Out.Trim() == "lua-library" && types.Err.Length == 0,
+        "cli list-types", types.Out + types.Err);
+
+    var pkg = Path.Combine(root, "init-demo");
+    var init = await Run(null, "init", pkg, "--type", "lua-library");
+    var manifest = Path.Combine(pkg, "superdepot.json");
+    Check(init.Code == 0 && File.Exists(manifest) &&
+          init.Out.Contains("请确认并按需修改以下默认字段: key, version, luaDir", StringComparison.Ordinal) &&
+          File.ReadAllText(manifest).Contains("\"type\":\"lua-library\"", StringComparison.Ordinal),
+        "cli init writes defaults and prompts confirm", init.Out + init.Err);
+    var before = File.ReadAllBytes(manifest);
+    var again = await Run(null, "init", pkg, "--type", "lua-library");
+    Check(again.Code == 1 && again.Err.Contains("ALREADY_EXISTS", StringComparison.Ordinal) &&
+          File.ReadAllBytes(manifest).SequenceEqual(before),
+        "cli init does not overwrite", again.Err);
+    var bad = await Run(null, "init", Path.Combine(root, "bad-type"), "--type", "nope");
+    Check(bad.Code == 1 && bad.Err.Contains("UNSUPPORTED_TYPE", StringComparison.Ordinal) &&
+          !Directory.Exists(Path.Combine(root, "bad-type")),
+        "cli init rejects unknown type", bad.Err);
+}
 
 async Task LocalMatrix(string root)
 {
