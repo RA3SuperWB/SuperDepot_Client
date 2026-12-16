@@ -1,8 +1,11 @@
 # SuperDepot Client
 
-基于 [SuperDepot_SDK_CSharp](https://github.com/RA3SuperWB/SuperDepot_SDK_CSharp) 的跨平台 CLI（Windows / macOS）。目标框架：**.NET 6**。无第三方 NuGet 依赖。
+基于 [SuperDepot_SDK_CSharp](https://github.com/RA3SuperWB/SuperDepot_SDK_CSharp) 的跨平台 CLI（Windows / macOS）。
 
-SDK 以 git submodule 形式放在 `sdk/`（提交 `6b216e4`）。
+- 开发 / 调试目标框架：**.NET 8**
+- **默认发布方式：Native AOT + 自包含**（产物无需预装 .NET 运行时）
+- SDK 以 git submodule 放在 `sdk/`（提交 `6b216e4`，库本身仍为 net6.0）
+- 无第三方 NuGet 依赖
 
 ## 准备
 
@@ -13,32 +16,43 @@ cd SuperDepot_Client
 git submodule update --init --recursive
 ```
 
-需要已安装 .NET 6 SDK（`dotnet --list-sdks` 中有 `6.0.x`）。
+需要已安装 **.NET 8 SDK**（`dotnet --list-sdks` 中有 `8.0.x`）。
 
-## 构建
+Native AOT 发布还需要本机原生工具链：
 
-### macOS
+- macOS：Xcode Command Line Tools（`clang`）
+- Windows：Visual Studio 的「使用 C++ 的桌面开发」工作负载（链接 `native` 时使用）
+
+Native AOT **不能跨操作系统交叉编译**（例如在 macOS 上无法产出可运行的 Windows AOT 二进制）。请在各自平台上执行对应 RID 的 `publish`。
+
+## 构建与发布
+
+日常开发（JIT，不必 AOT）：
 
 ```sh
 dotnet build SuperDepot.Client.sln -c Release
-dotnet publish src/SuperDepot.Client.csproj -c Release -r osx-arm64 --self-contained false -o publish/osx-arm64
-# Intel Mac 可用 -r osx-x64
-```
-
-### Windows
-
-```powershell
-dotnet build SuperDepot.Client.sln -c Release
-dotnet publish src/SuperDepot.Client.csproj -c Release -r win-x64 --self-contained false -o publish/win-x64
-```
-
-框架依赖发布产物在对应 `publish/<rid>/` 目录；也可直接 `dotnet run`：
-
-```sh
 dotnet run --project src/SuperDepot.Client.csproj -c Release -- --help
 ```
 
-可执行文件名为 `superdepot-cli`（Windows 为 `superdepot-cli.exe`），避免与 SDK 程序集名 `SuperDepot` 在大小写不敏感文件系统上冲突。
+### macOS（默认：Native AOT 自包含）
+
+```sh
+dotnet publish src/SuperDepot.Client.csproj -c Release -r osx-arm64 -o publish/osx-arm64
+# Intel Mac:
+# dotnet publish src/SuperDepot.Client.csproj -c Release -r osx-x64 -o publish/osx-x64
+```
+
+产物：`publish/osx-arm64/superdepot-cli`（Mach-O，无框架依赖）。
+
+### Windows（默认：Native AOT 自包含）
+
+```powershell
+dotnet publish src\SuperDepot.Client.csproj -c Release -r win-x64 -o publish\win-x64
+```
+
+产物：`publish\win-x64\superdepot-cli.exe`（PE32+，自包含原生二进制）。
+
+> 项目已设置 `<PublishAot>true</PublishAot>` 与 `<SelfContained>true</SelfContained>`，无需再传 `--self-contained`。若临时需要框架依赖发布，可显式覆盖：`-p:PublishAot=false -p:SelfContained=false`。
 
 ## 命令
 
@@ -54,28 +68,22 @@ dotnet run --project src/SuperDepot.Client.csproj -c Release -- --help
 
 ## 验证示例
 
-准备一个合法 `lua-library` 包（根目录含 `superdepot.json`，`luaDir` 内至少有一个 `.lua`），然后：
-
-```sh
-# 校验
-dotnet run --project src -c Release -- validate ./sample.zip
-
-# 导入到新目录
-dotnet run --project src -c Release -- import ./sample.zip ./out/score
-
-# 发布到本地存储再拉取
-dotnet run --project src -c Release -- publish ./sample.zip --store ./store --key demo/score
-dotnet run --project src -c Release -- get demo/score ./out/from-store --store ./store
-```
-
-发布后的可执行文件：
+准备一个合法 `lua-library` 包（根目录含 `superdepot.json`，`luaDir` 内至少有一个 `.lua`），然后直接运行发布产物（**无需** `dotnet` 在 PATH 中）：
 
 ```sh
 # macOS
 ./publish/osx-arm64/superdepot-cli version
 ./publish/osx-arm64/superdepot-cli validate ./sample.zip
+./publish/osx-arm64/superdepot-cli import ./sample.zip ./out/score
+./publish/osx-arm64/superdepot-cli publish ./sample.zip --store ./store --key demo/score
+./publish/osx-arm64/superdepot-cli get demo/score ./out/from-store --store ./store
+```
 
+```powershell
 # Windows
 .\publish\win-x64\superdepot-cli.exe version
 .\publish\win-x64\superdepot-cli.exe validate .\sample.zip
+.\publish\win-x64\superdepot-cli.exe import .\sample.zip .\out\score
+.\publish\win-x64\superdepot-cli.exe publish .\sample.zip --store .\store --key demo/score
+.\publish\win-x64\superdepot-cli.exe get demo/score .\out\from-store --store .\store
 ```
