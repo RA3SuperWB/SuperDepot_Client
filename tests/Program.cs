@@ -127,6 +127,49 @@ async Task LocalMatrix(string root)
           File.ReadAllBytes(legacyFile).SequenceEqual(new byte[] { 1, 2, 3 }) &&
           !File.Exists(PackagePath(blocked, Version)),
         "cli old package file is kept and blocks the version path", blockedPublish.Err);
+
+    var catalog = Path.Combine(root, "catalog-store");
+    var emptyList = await Run(null, "list-packages", "--store", catalog);
+    Check(emptyList.Code == 0 && !emptyList.Out.Contains('\t'), "cli row7 empty package list", emptyList.Out);
+    const string other = "demo/alpha";
+    Check((await Run(null, "register", other, "--type", "lua-library", "--store", catalog)).Code == 0, "cli row7 register B");
+    Check((await Run(null, "register", Key, "--type", "lua-library", "--store", catalog)).Code == 0, "cli row7 register A");
+    var listed = await Run(null, "list-packages", "--store", catalog);
+    Check(listed.Code == 0 && listed.Out.Contains(other + "\tlua-library", StringComparison.Ordinal) &&
+          listed.Out.Contains(Key + "\tlua-library", StringComparison.Ordinal),
+        "cli row7 list packages", listed.Out);
+    var status = await Run(null, "registration", Key, "--store", catalog);
+    Check(status.Code == 0 && status.Out.StartsWith("registered\tlua-library", StringComparison.Ordinal),
+        "cli row7 registration", status.Out);
+    var v1 = Path.Combine(root, "catalog-v1");
+    WriteTree(v1, Sample("1.0.0"));
+    var v2 = Path.Combine(root, "catalog-v2");
+    WriteTree(v2, Sample("1.0.1", "return 2\n"));
+    Check((await Run(null, "publish", v1, "--key", Key, "--store", catalog)).Code == 0, "cli row7 publish 1.0.0");
+    Check((await Run(null, "publish", v2, "--key", Key, "--store", catalog)).Code == 0, "cli row7 publish 1.0.1");
+    var versions = await Run(null, "list-versions", Key, "--store", catalog);
+    Check(versions.Code == 0 && versions.Out.Contains("1.0.0", StringComparison.Ordinal) &&
+          versions.Out.Contains("1.0.1", StringComparison.Ordinal),
+        "cli row7 list versions", versions.Out);
+    var oldPackage = File.ReadAllBytes(PackagePath(catalog, "1.0.0"));
+    Check((await Run(null, "unregister", Key, "--store", catalog)).Code == 0, "cli row7 unregister");
+    var afterList = await Run(null, "list-packages", "--store", catalog);
+    Check(afterList.Code == 0 && afterList.Out.Contains(other + "\tlua-library", StringComparison.Ordinal) &&
+          !afterList.Out.Contains(Key + "\t", StringComparison.Ordinal),
+        "cli row7 list after unregister", afterList.Out);
+    var afterReg = await Run(null, "registration", Key, "--store", catalog);
+    Check(afterReg.Code == 0 && afterReg.Out.StartsWith("not-registered", StringComparison.Ordinal),
+        "cli row7 registration after unregister", afterReg.Out);
+    var afterVersions = await Run(null, "list-versions", Key, "--store", catalog);
+    Check(afterVersions.Code == 0 && afterVersions.Out.Contains("1.0.0", StringComparison.Ordinal) &&
+          File.ReadAllBytes(PackagePath(catalog, "1.0.0")).SequenceEqual(oldPackage),
+        "cli row7 versions remain after unregister", afterVersions.Out);
+    var hist = Path.Combine(root, "hist-out");
+    Check((await Run(null, "get", Key, hist, "--version", "1.0.0", "--store", catalog)).Code == 0 &&
+          File.Exists(Path.Combine(hist, "score/init.lua")),
+        "cli row7 historical get after unregister");
+    Check((await Run(null, "register", Key, "--type", "lua-library", "--store", catalog)).Code == 0,
+        "cli row7 re-register");
 }
 
 async Task RejectPublish(string store, string source, string manifest, string code, string name)
@@ -187,10 +230,19 @@ async Task RemoteMatrix()
               h.Uri.AbsolutePath.StartsWith("/cdn/", StringComparison.Ordinal) &&
               !h.Uri.AbsolutePath.Contains("demo-bucket", StringComparison.Ordinal) &&
               string.IsNullOrEmpty(h.Authorization)) &&
-          site.Hits.Where(h => h.Method == "PUT").All(h => h.Uri.Host == "r2.test.local" &&
-              h.IfNoneMatch != null && h.IfNoneMatch.Contains('*') &&
-              h.Authorization != null && h.Authorization.Contains("if-none-match", StringComparison.Ordinal)),
+          site.Hits.Where(h => h.Method == "PUT").All(h => h.Uri.Host == "r2.test.local") &&
+          site.Hits.Where(h => h.Method == "PUT" && !h.Uri.AbsolutePath.Contains("/catalog/", StringComparison.Ordinal))
+              .All(h => h.IfNoneMatch != null && h.IfNoneMatch.Contains('*') &&
+                  h.Authorization != null && h.Authorization.Contains("if-none-match", StringComparison.Ordinal)) &&
+          site.Hits.Where(h => h.Method == "PUT" && h.Uri.AbsolutePath.Contains("/catalog/", StringComparison.Ordinal))
+              .All(h => h.IfNoneMatch == null && h.Authorization != null &&
+                  !h.Authorization.Contains("if-none-match", StringComparison.Ordinal)),
         "cli row6 anonymous reads and conditional writes", reg.Err + pub.Err);
+
+    var noCredUnregister = await Run(Hooks(new FakeR2()), "unregister", Key,
+        "--base-url", "https://files.test.local/");
+    Check(noCredUnregister.Code == 2 && noCredUnregister.Err.Contains("--config", StringComparison.Ordinal),
+        "cli row7 unregister requires write store", noCredUnregister.Err);
 
     var remoteOut = Path.Combine(root, "remote-out");
     var pull = await Run(hooks, "get", Key, remoteOut, "--version", Version, "--base-url", "https://files.test.local/cdn");
@@ -391,17 +443,26 @@ sealed class FakeR2 : HttpMessageHandler
                 ? Bytes(HttpStatusCode.OK, data)
                 : Text(HttpStatusCode.NotFound, "");
         }
+        if (request.Method == HttpMethod.Delete)
+        {
+            if (!write) return Text(HttpStatusCode.MethodNotAllowed, "");
+            if (DenyAccessKey != null && authorization != null &&
+                authorization.Contains(DenyAccessKey, StringComparison.Ordinal))
+                return Text(HttpStatusCode.Forbidden, DenyBody);
+            return Objects.Remove(key)
+                ? Text(HttpStatusCode.NoContent, "")
+                : Text(HttpStatusCode.NotFound, "");
+        }
         if (request.Method != HttpMethod.Put || !write)
             return Text(HttpStatusCode.MethodNotAllowed, "");
-        if (ifNone == null || !ifNone.Contains('*'))
-            return Text(HttpStatusCode.BadRequest, "missing If-None-Match");
+        bool createOnly = ifNone != null && ifNone.Contains('*');
         if (DenyAccessKey != null && authorization != null && authorization.Contains(DenyAccessKey, StringComparison.Ordinal))
             return Text(HttpStatusCode.Forbidden, DenyBody);
         if (FailPackageWrite && key.StartsWith("packages/", StringComparison.Ordinal))
             return Text(HttpStatusCode.InternalServerError, "package write failed");
         if (FailIndexWrite && key.StartsWith("index/", StringComparison.Ordinal))
             return Text(HttpStatusCode.InternalServerError, "index write failed");
-        if (Objects.ContainsKey(key))
+        if (createOnly && Objects.ContainsKey(key))
             return Text(HttpStatusCode.PreconditionFailed, "exists");
         Objects[key] = body.ToArray();
         return Text(HttpStatusCode.OK, "");

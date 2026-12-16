@@ -4,8 +4,9 @@ namespace SuperDepot.Client;
 
 /// <summary>
 /// Filesystem store with the same object keys as R2:
-/// definitions/{key}.json, packages/{key}/{version}, index/{key}/{version}.sha256.
-/// Creates are exclusive. Existing bytes are never replaced.
+/// definitions/{key}.json, packages/{key}/{version}, index/{key}/{version}.sha256,
+/// catalog/packages.json, catalog/versions/{key}.json.
+/// Creates are exclusive. Catalog puts may replace. Deletes remove definition objects.
 /// </summary>
 sealed class LocalPackageStore : IObjectStore
 {
@@ -41,8 +42,40 @@ sealed class LocalPackageStore : IObjectStore
         }
     }
 
-    public async Task<ObjectWrite> CreateAsync(string objectKey, byte[] content, string mediaType,
-        CancellationToken token = default)
+    public Task<ObjectWrite> CreateAsync(string objectKey, byte[] content, string mediaType,
+        CancellationToken token = default) =>
+        WriteFileAsync(objectKey, content, overwrite: false, token);
+
+    public Task<ObjectWrite> PutAsync(string objectKey, byte[] content, string mediaType,
+        CancellationToken token = default) =>
+        WriteFileAsync(objectKey, content, overwrite: true, token);
+
+    public Task<ObjectDelete> DeleteAsync(string objectKey, CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        string path;
+        try { path = Map(objectKey); }
+        catch (ArgumentException ex)
+        {
+            return Task.FromResult(new ObjectDelete(ObjectDeleteStatus.Failed, ex.Message));
+        }
+        if (!File.Exists(path))
+            return Task.FromResult(new ObjectDelete(ObjectDeleteStatus.Missing, null));
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                return Task.FromResult(new ObjectDelete(ObjectDeleteStatus.Failed, "禁止链接"));
+            File.Delete(path);
+            return Task.FromResult(new ObjectDelete(ObjectDeleteStatus.Deleted, null));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Task.FromResult(new ObjectDelete(ObjectDeleteStatus.Failed, ex.Message));
+        }
+    }
+
+    async Task<ObjectWrite> WriteFileAsync(string objectKey, byte[] content, bool overwrite,
+        CancellationToken token)
     {
         if (content is null) throw new ArgumentNullException(nameof(content));
         string path;
@@ -51,7 +84,7 @@ sealed class LocalPackageStore : IObjectStore
         {
             return new ObjectWrite(ObjectWriteStatus.Failed, ex.Message);
         }
-        if (File.Exists(path))
+        if (!overwrite && File.Exists(path))
             return new ObjectWrite(ObjectWriteStatus.Exists, null);
 
         var parent = Path.GetDirectoryName(path)!;
@@ -68,13 +101,16 @@ sealed class LocalPackageStore : IObjectStore
         try
         {
             await File.WriteAllBytesAsync(temp, content, token).ConfigureAwait(false);
-            File.Move(temp, path, overwrite: false);
+            if (overwrite)
+                File.Move(temp, path, overwrite: true);
+            else
+                File.Move(temp, path, overwrite: false);
             return new ObjectWrite(ObjectWriteStatus.Created, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             TryDelete(temp);
-            if (File.Exists(path))
+            if (!overwrite && File.Exists(path))
                 return new ObjectWrite(ObjectWriteStatus.Exists, null);
             var blocked = ex.Message.Contains("already exists", StringComparison.OrdinalIgnoreCase) ||
                           Directory.Exists(path);

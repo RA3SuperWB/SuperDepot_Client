@@ -37,8 +37,12 @@ internal static class CliApp
                 "validate" => CmdValidate(args[1..]),
                 "import" => CmdImport(args[1..]),
                 "register" => await CmdRegisterAsync(args[1..], hooks),
+                "unregister" => await CmdUnregisterAsync(args[1..], hooks),
                 "publish" => await CmdPublishAsync(args[1..], hooks),
                 "get" => await CmdGetAsync(args[1..], hooks),
+                "list-packages" => await CmdListPackagesAsync(args[1..], hooks),
+                "list-versions" => await CmdListVersionsAsync(args[1..], hooks),
+                "registration" => await CmdRegistrationAsync(args[1..], hooks),
                 _ => FailUsage($"未知命令: {args[0]}")
             };
         }
@@ -78,6 +82,87 @@ internal static class CliApp
         {
             var result = await Depot.RegisterAsync(store!, positional[0], type);
             return ReportOperation(result, modeLabel);
+        }
+    }
+
+    static async Task<int> CmdUnregisterAsync(string[] args, CliHooks? hooks)
+    {
+        if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 1)
+            return FailUsage("用法: superdepot-cli unregister <key> (--store <dir> | --config <file>) [--base-url <url>]");
+        if (!TryOpenWriteStore(options, hooks, out var store, out var modeLabel, out var error))
+            return FailUsage(error!);
+        using (store as IDisposable)
+        {
+            var result = await Depot.UnregisterAsync(store!, positional[0]);
+            return ReportOperation(result, modeLabel);
+        }
+    }
+
+    static async Task<int> CmdListPackagesAsync(string[] args, CliHooks? hooks)
+    {
+        if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 0)
+            return FailUsage("用法: superdepot-cli list-packages [--store <dir>] [--base-url <url>]");
+        if (!TryOpenReadStore(options, hooks, out var store, out var modeLabel, out var error))
+            return FailUsage(error!);
+        using (store as IDisposable)
+        {
+            var result = await Depot.ListPackagesAsync(store!);
+            if (result.Status != CatalogQueryStatus.Ok)
+            {
+                Console.Error.WriteLine($"{result.Code}: {result.Message}");
+                return 1;
+            }
+            foreach (var entry in result.Packages)
+                Console.WriteLine($"{entry.Key}\t{entry.Type}");
+            Console.WriteLine(modeLabel);
+            return 0;
+        }
+    }
+
+    static async Task<int> CmdListVersionsAsync(string[] args, CliHooks? hooks)
+    {
+        if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 1)
+            return FailUsage("用法: superdepot-cli list-versions <key> [--store <dir>] [--base-url <url>]");
+        if (!TryOpenReadStore(options, hooks, out var store, out var modeLabel, out var error))
+            return FailUsage(error!);
+        using (store as IDisposable)
+        {
+            var result = await Depot.ListVersionsAsync(store!, positional[0]);
+            if (result.Status != CatalogQueryStatus.Ok)
+            {
+                Console.Error.WriteLine($"{result.Code}: {result.Message}");
+                return 1;
+            }
+            foreach (var version in result.Versions)
+                Console.WriteLine(version);
+            Console.WriteLine(modeLabel);
+            return 0;
+        }
+    }
+
+    static async Task<int> CmdRegistrationAsync(string[] args, CliHooks? hooks)
+    {
+        if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 1)
+            return FailUsage("用法: superdepot-cli registration <key> [--store <dir>] [--base-url <url>]");
+        if (!TryOpenReadStore(options, hooks, out var store, out var modeLabel, out var error))
+            return FailUsage(error!);
+        using (store as IDisposable)
+        {
+            var result = await Depot.GetRegistrationAsync(store!, positional[0]);
+            if (result.Status == RegistrationStatus.Registered)
+            {
+                Console.WriteLine($"registered\t{result.Type}");
+                Console.WriteLine(modeLabel);
+                return 0;
+            }
+            if (result.Status == RegistrationStatus.NotRegistered)
+            {
+                Console.WriteLine("not-registered");
+                Console.WriteLine(modeLabel);
+                return 0;
+            }
+            Console.Error.WriteLine($"{result.Code}: {result.Message}");
+            return 1;
         }
     }
 
@@ -333,15 +418,27 @@ internal static class CliApp
 
 命令:
   register <key> --type <type> (--store <dir> | --config <file>) [--base-url <url>]
-      注册包定义（只有 key 和 type）。重复注册不会覆盖。不产生版本。
+      注册包定义（只有 key 和 type），并更新包目录。重复注册不会覆盖。不产生版本。
+
+  unregister <key> (--store <dir> | --config <file>) [--base-url <url>]
+      鉴权删除定义并更新包目录。默认保留历史版本包、索引和版本目录。
 
   validate <目录|包文件>
       校验本地目录、ZIP 或 SDPK。不写入存储。
 
   publish <目录|包文件> --key <key> (--store <dir> | --config <file>) [--version <ver>] [--base-url <url>]
-      先读取已注册定义，再把完整包写成固实 LZMA（SDPK）。
+      先读取已注册定义，再把完整包写成固实 LZMA（SDPK），并更新版本目录。
       目录本身就是包根。版本来自 superdepot.json；--version 必须与清单一致。
       已发布的版本不会被覆盖。
+
+  list-packages [--store <dir>] [--base-url <url>]
+      匿名读取当前已注册包列表。不使用 --config。
+
+  list-versions <key> [--store <dir>] [--base-url <url>]
+      匿名读取某包已发布版本列表，含注销后仍保留的历史版本。
+
+  registration <key> [--store <dir>] [--base-url <url>]
+      查询是否已注册。区分已注册、未注册与查询失败。
 
   get <key> <destination> --version <ver> [--store <dir>] [--base-url <url>] [--sha256 <hex>]
       按版本读取索引和完整包，校验后只导入该类型要求的文件。
@@ -358,12 +455,12 @@ internal static class CliApp
       显示本说明。
 
 退出码:
-  0  成功，或目标已存在且未覆盖
-  1  校验失败、发布未完成或 IO 错误
+  0  成功，或目标已存在且未覆盖；registration 在未注册时也返回 0
+  1  校验失败、发布未完成、查询失败或 IO 错误
   2  用法错误
 
 存储:
-  --store     本地目录。对象键与远程相同，且只在不存在时创建。
+  --store     本地目录。对象键与远程相同；定义与版本包只在不存在时创建，目录可覆盖。
   --config    本机 JSON 写入凭证（不读环境变量）。
   --base-url  替换匿名读取基址。不能与 --store 同时使用。
   同一写入命令不能同时使用 --store 与 --config。

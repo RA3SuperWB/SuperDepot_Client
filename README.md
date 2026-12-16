@@ -84,17 +84,21 @@ dotnet publish src\SuperDepot.Client.csproj -c Release -r win-x64 -o publish\win
 
 | 命令 | 作用 |
 | --- | --- |
-| `register <key> --type <type> (--store <dir> \| --config <file>) [--base-url <url>]` | 注册包定义。重复注册不覆盖，也不产生版本 |
+| `register <key> --type <type> (--store <dir> \| --config <file>) [--base-url <url>]` | 注册包定义并更新包目录。重复注册不覆盖，也不产生版本 |
+| `unregister <key> (--store <dir> \| --config <file>) [--base-url <url>]` | 鉴权注销。默认保留历史版本 |
 | `validate <目录\|包文件>` | 本地校验目录、ZIP 或 SDPK |
 | `import <目录\|包文件> <destination> [--sha256 <hex>]` | 校验并导入到新目录 |
-| `publish <目录\|包文件> --key <key> (--store <dir> \| --config <file>) [--version <ver>] [--base-url <url>]` | 先读注册定义，再写入该版本的完整包 |
+| `publish <目录\|包文件> --key <key> (--store <dir> \| --config <file>) [--version <ver>] [--base-url <url>]` | 先读注册定义，再写入该版本的完整包并更新版本目录 |
+| `list-packages [--store <dir>] [--base-url <url>]` | 匿名列出当前已注册包 |
+| `list-versions <key> [--store <dir>] [--base-url <url>]` | 匿名列出某包已发布版本 |
+| `registration <key> [--store <dir>] [--base-url <url>]` | 查询注册状态，区分未注册与查询失败 |
 | `get <key> <destination> --version <ver> [--store <dir>] [--base-url <url>] [--sha256 <hex>]` | 按版本拉取并导入 |
 | `version` / `help` | 版本与用法 |
 
 - 包根的 `superdepot.json` 必须带 `key`、`version` 和 `type`。`version` 是三段无前导零的数字，例如 `1.2.0`。`--version` 若出现，必须与清单一致。
-- `--store`：本地目录，对象键与远程相同。`definitions/<key>.json` 是注册定义，`packages/<key>/<version>` 是固实 LZMA（魔数 `SDPK`），`index/<key>/<version>.sha256` 是这份存储字节的摘要。已有对象不会被覆盖。
-- `--config`：本机 JSON 写入凭证（**不读环境变量**）。字段见 `examples/r2.config.example.json`。只用于 `register` 和 `publish`。
-- `--base-url`：替换匿名读取基址，默认 `https://superdepot-files.ra3superwb.com`。`get` 不需要 `--config`。不能与 `--store` 同时使用。
+- `--store`：本地目录，对象键与远程相同。`definitions/<key>.json` 是注册定义，`packages/<key>/<version>` 是固实 LZMA（魔数 `SDPK`），`index/<key>/<version>.sha256` 是这份存储字节的摘要，`catalog/` 下是匿名可读的包目录与版本目录。定义与版本包不会被覆盖；目录可更新。
+- `--config`：本机 JSON 写入凭证（**不读环境变量**）。字段见 `examples/r2.config.example.json`。用于 `register`、`publish` 和 `unregister`。
+- `--base-url`：替换匿名读取基址，默认 `https://superdepot-files.ra3superwb.com`。`get`、`list-*`、`registration` 不需要 `--config`。不能与 `--store` 同时使用。
 - 发布目录时，该目录本身就是包根，隐藏文件和文档都会保留。导入 `lua-library` 时只取出 `luaDir` 里的小写 `.lua`。
 - 旧布局 `packages/<key>` 与 `index/<key>.sha256` 不能当作注册记录或版本索引。
 
@@ -108,6 +112,9 @@ dotnet publish src\SuperDepot.Client.csproj -c Release -r win-x64 -o publish\win
 ./publish/osx-arm64/superdepot-cli validate ./score
 ./publish/osx-arm64/superdepot-cli register demo/score --type lua-library --store ./store
 ./publish/osx-arm64/superdepot-cli publish ./score --store ./store --key demo/score
+./publish/osx-arm64/superdepot-cli list-packages --store ./store
+./publish/osx-arm64/superdepot-cli list-versions demo/score --store ./store
+./publish/osx-arm64/superdepot-cli registration demo/score --store ./store
 ./publish/osx-arm64/superdepot-cli get demo/score ./out/from-store --version 1.2.0 --store ./store
 
 # macOS — R2（配置文件只含本机密钥，勿提交）
@@ -115,6 +122,7 @@ cp examples/r2.config.example.json ./r2.config.json
 # 编辑 r2.config.json 填入真实值后：
 ./publish/osx-arm64/superdepot-cli register demo/score --type lua-library --config ./r2.config.json
 ./publish/osx-arm64/superdepot-cli publish ./score --config ./r2.config.json --key demo/score
+./publish/osx-arm64/superdepot-cli list-packages
 ./publish/osx-arm64/superdepot-cli get demo/score ./out/from-r2 --version 1.2.0
 ```
 
