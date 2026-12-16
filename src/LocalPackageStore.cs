@@ -3,9 +3,10 @@ using SuperDepot;
 namespace SuperDepot.Client;
 
 /// <summary>
-/// Filesystem-backed <see cref="IPackageStore"/> for local/offline use until R2 wiring is fixed.
+/// Filesystem-backed <see cref="IPackageStore"/> for local/offline use.
 /// Layout: {root}/packages/{key} (raw zip bytes), {root}/index/{key}.sha256 (digest text).
 /// Key may use '/' segments (e.g. demo/score); '..' and absolute forms are rejected.
+/// Remote R2 access uses <see cref="R2PackageStore"/> with an explicit config file instead.
 /// </summary>
 sealed class LocalPackageStore : IPackageStore
 {
@@ -36,7 +37,7 @@ sealed class LocalPackageStore : IPackageStore
         return full;
     }
 
-    public Task<byte[]> DownloadAsync(string key, CancellationToken token)
+    public Task<byte[]> DownloadAsync(string key, CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
         var path = Resolve("packages", key);
@@ -45,7 +46,7 @@ sealed class LocalPackageStore : IPackageStore
         return File.ReadAllBytesAsync(path, token);
     }
 
-    public async Task UploadAsync(string key, byte[] package, CancellationToken token)
+    public async Task UploadAsync(string key, byte[] package, CancellationToken token = default)
     {
         var path = Resolve("packages", key);
         var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");
@@ -53,7 +54,7 @@ sealed class LocalPackageStore : IPackageStore
         File.Move(temp, path, overwrite: true);
     }
 
-    public async Task UpdateIndexAsync(string key, string sha256, CancellationToken token)
+    public async Task UpdateIndexAsync(string key, string sha256, CancellationToken token = default)
     {
         var path = Resolve("index", key, ".sha256");
         var temp = path + ".tmp-" + Guid.NewGuid().ToString("N");

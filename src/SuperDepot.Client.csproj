@@ -8,7 +8,7 @@
     <!-- Must differ from SDK assembly SuperDepot (case-insensitive NuGet project name). -->
     <AssemblyName>superdepot-cli</AssemblyName>
     <RootNamespace>SuperDepot.Client</RootNamespace>
-    <Version>0.2.0</Version>
+    <Version>0.4.0</Version>
     <Description>SuperDepot CLI client for Windows and macOS (Native AOT)</Description>
 
     <!-- Default publish: Native AOT + self-contained single native binary. -->

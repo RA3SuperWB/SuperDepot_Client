@@ -2,6 +2,8 @@ bin/
 obj/
 publish/
 .verify-sample/
+.verify-r2/
+r2.config.json
 *.user
 *.suo
 .vs/

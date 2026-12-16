@@ -1,0 +1,8 @@
+{
+  "accountId": "YOUR_CLOUDFLARE_ACCOUNT_ID",
+  "accessKeyId": "YOUR_R2_ACCESS_KEY_ID",
+  "secretAccessKey": "YOUR_R2_SECRET_ACCESS_KEY",
+  "bucket": "your-bucket-name",
+  "endpoint": "https://YOUR_CLOUDFLARE_ACCOUNT_ID.r2.cloudflarestorage.com",
+  "region": "auto"
+}
