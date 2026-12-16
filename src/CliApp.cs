@@ -8,10 +8,15 @@ internal sealed class CliHooks
     public HttpMessageHandler? Handler { get; init; }
     public TimeSpan? PublicReadTimeout { get; init; }
     public Func<DateTimeOffset>? Clock { get; init; }
+    /// <summary>Test-only store injection. Production CLI never sets this.</summary>
+    public IObjectStore? Store { get; init; }
 }
 
 internal static class CliApp
 {
+    const string StoreRemoved =
+        "--store 已移除。写入请使用 --config <file>；读取请用默认公开基址或 --base-url。";
+
     public static Task<int> RunAsync(string[] args) => RunAsync(args, null);
 
     public static async Task<int> RunAsync(string[] args, CliHooks? hooks)
@@ -64,6 +69,7 @@ internal static class CliApp
     {
         if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 2)
             return FailUsage("用法: superdepot-cli import <目录|包文件> <destination> [--sha256 <hex>]");
+        if (RejectStore(options, out var storeError)) return FailUsage(storeError!);
         options.TryGetValue("sha256", out var sha);
         var read = PackageInput.Read(positional[0], out var package);
         if (!read.IsValid) return Report(read, null);
@@ -76,35 +82,34 @@ internal static class CliApp
     {
         if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 1 ||
             !options.TryGetValue("type", out var type))
-            return FailUsage("用法: superdepot-cli register <key> --type <type> (--store <dir> | --config <file>) [--base-url <url>]");
-        if (!TryOpenWriteStore(options, hooks, out var store, out var modeLabel, out var error))
+            return FailUsage("用法: superdepot-cli register <key> --type <type> --config <file> [--base-url <url>]");
+        if (!TryOpenWriteStore(options, hooks, out var store, out var error))
             return FailUsage(error!);
         using (store as IDisposable)
         {
             var result = await Depot.RegisterAsync(store!, positional[0], type);
-            return ReportOperation(result, modeLabel);
+            return ReportOperation(result);
         }
     }
 
     static async Task<int> CmdUnregisterAsync(string[] args, CliHooks? hooks)
     {
         if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 1)
-            return FailUsage("用法: superdepot-cli unregister <key> (--store <dir> | --config <file>) [--base-url <url>]\n" +
-                             "本地注销须使用与 register 相同的 --store；远端注销须使用 --config。省略二者会访问远端且无法注销。");
-        if (!TryOpenWriteStore(options, hooks, out var store, out var modeLabel, out var error))
+            return FailUsage("用法: superdepot-cli unregister <key> --config <file> [--base-url <url>]");
+        if (!TryOpenWriteStore(options, hooks, out var store, out var error))
             return FailUsage(error!);
         using (store as IDisposable)
         {
             var result = await Depot.UnregisterAsync(store!, positional[0]);
-            return ReportOperation(result, modeLabel);
+            return ReportOperation(result);
         }
     }
 
     static async Task<int> CmdListPackagesAsync(string[] args, CliHooks? hooks)
     {
         if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 0)
-            return FailUsage("用法: superdepot-cli list-packages [--store <dir>] [--base-url <url>]");
-        if (!TryOpenReadStore(options, hooks, out var store, out var modeLabel, out var error))
+            return FailUsage("用法: superdepot-cli list-packages [--base-url <url>]");
+        if (!TryOpenReadStore(options, hooks, out var store, out var error))
             return FailUsage(error!);
         using (store as IDisposable)
         {
@@ -116,7 +121,6 @@ internal static class CliApp
             }
             foreach (var entry in result.Packages)
                 Console.WriteLine($"{entry.Key}\t{entry.Type}");
-            Console.WriteLine(modeLabel);
             return 0;
         }
     }
@@ -124,8 +128,8 @@ internal static class CliApp
     static async Task<int> CmdListVersionsAsync(string[] args, CliHooks? hooks)
     {
         if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 1)
-            return FailUsage("用法: superdepot-cli list-versions <key> [--store <dir>] [--base-url <url>]");
-        if (!TryOpenReadStore(options, hooks, out var store, out var modeLabel, out var error))
+            return FailUsage("用法: superdepot-cli list-versions <key> [--base-url <url>]");
+        if (!TryOpenReadStore(options, hooks, out var store, out var error))
             return FailUsage(error!);
         using (store as IDisposable)
         {
@@ -137,7 +141,6 @@ internal static class CliApp
             }
             foreach (var version in result.Versions)
                 Console.WriteLine(version);
-            Console.WriteLine(modeLabel);
             return 0;
         }
     }
@@ -145,8 +148,8 @@ internal static class CliApp
     static async Task<int> CmdRegistrationAsync(string[] args, CliHooks? hooks)
     {
         if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 1)
-            return FailUsage("用法: superdepot-cli registration <key> [--store <dir>] [--base-url <url>]");
-        if (!TryOpenReadStore(options, hooks, out var store, out var modeLabel, out var error))
+            return FailUsage("用法: superdepot-cli registration <key> [--base-url <url>]");
+        if (!TryOpenReadStore(options, hooks, out var store, out var error))
             return FailUsage(error!);
         using (store as IDisposable)
         {
@@ -154,13 +157,11 @@ internal static class CliApp
             if (result.Status == RegistrationStatus.Registered)
             {
                 Console.WriteLine($"registered\t{result.Type}");
-                Console.WriteLine(modeLabel);
                 return 0;
             }
             if (result.Status == RegistrationStatus.NotRegistered)
             {
                 Console.WriteLine("not-registered");
-                Console.WriteLine(modeLabel);
                 return 0;
             }
             Console.Error.WriteLine($"{result.Code}: {result.Message}");
@@ -172,8 +173,8 @@ internal static class CliApp
     {
         if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 1 ||
             !options.TryGetValue("key", out var key))
-            return FailUsage("用法: superdepot-cli publish <目录|包文件> --key <key> (--store <dir> | --config <file>) [--version <ver>] [--base-url <url>]");
-        if (!TryOpenWriteStore(options, hooks, out var store, out var modeLabel, out var error))
+            return FailUsage("用法: superdepot-cli publish <目录|包文件> --key <key> --config <file> [--version <ver>] [--base-url <url>]");
+        if (!TryOpenWriteStore(options, hooks, out var store, out var error))
             return FailUsage(error!);
         using (store as IDisposable)
         {
@@ -182,10 +183,9 @@ internal static class CliApp
             if (result.Succeeded && result.Digest != null)
             {
                 Console.WriteLine($"已发布 key={key} version={result.Version} sha256={result.Digest}");
-                Console.WriteLine(modeLabel);
                 return 0;
             }
-            return ReportOperation(result, modeLabel);
+            return ReportOperation(result);
         }
     }
 
@@ -193,8 +193,8 @@ internal static class CliApp
     {
         if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 2 ||
             !options.TryGetValue("version", out var version))
-            return FailUsage("用法: superdepot-cli get <key> <destination> --version <ver> [--store <dir>] [--base-url <url>] [--sha256 <hex>]");
-        if (!TryOpenReadStore(options, hooks, out var store, out var modeLabel, out var error))
+            return FailUsage("用法: superdepot-cli get <key> <destination> --version <ver> [--base-url <url>] [--sha256 <hex>]");
+        if (!TryOpenReadStore(options, hooks, out var store, out var error))
             return FailUsage(error!);
         using (store as IDisposable)
         {
@@ -203,45 +203,43 @@ internal static class CliApp
             var result = await Depot.DownloadAsync(store!, positional[0], version, positional[1], sha);
             if (!result.IsValid) return Report(result, null);
             Console.WriteLine($"已下载并解压到 {Path.GetFullPath(positional[1])}");
-            Console.WriteLine(modeLabel);
             return 0;
         }
     }
 
     static bool TryOpenWriteStore(Dictionary<string, string> options, CliHooks? hooks,
-        out IObjectStore? store, out string modeLabel, out string? error)
+        out IObjectStore? store, out string? error)
     {
         store = null;
-        modeLabel = "";
         error = null;
-        if (!TryStorageSelection(options, write: true, out var storeRoot, out var configPath, out error))
-            return false;
-        if (storeRoot != null)
+        if (RejectStore(options, out error)) return false;
+        if (hooks?.Store != null)
         {
-            store = new LocalPackageStore(storeRoot);
-            modeLabel = $"本地存储: {Path.GetFullPath(storeRoot)}";
+            store = hooks.Store;
             return true;
         }
-        return TryOpenRemote(configPath!, options, hooks, write: true, out store, out modeLabel, out error);
+        if (!options.TryGetValue("config", out var configPath) || string.IsNullOrWhiteSpace(configPath))
+        {
+            error = "写入命令必须指定 --config <file>，且须在发出请求前提供有效凭证";
+            return false;
+        }
+        return TryOpenRemote(configPath, options, hooks, out store, out error);
     }
 
     static bool TryOpenReadStore(Dictionary<string, string> options, CliHooks? hooks,
-        out IObjectStore? store, out string modeLabel, out string? error)
+        out IObjectStore? store, out string? error)
     {
         store = null;
-        modeLabel = "";
         error = null;
+        if (RejectStore(options, out error)) return false;
         if (options.ContainsKey("config"))
         {
             error = "读取不使用写入凭证，请去掉 --config";
             return false;
         }
-        if (!TryStorageSelection(options, write: false, out var storeRoot, out _, out error))
-            return false;
-        if (storeRoot != null)
+        if (hooks?.Store != null)
         {
-            store = new LocalPackageStore(storeRoot);
-            modeLabel = $"本地存储: {Path.GetFullPath(storeRoot)}";
+            store = hooks.Store;
             return true;
         }
         options.TryGetValue("base-url", out var baseUrl);
@@ -254,16 +252,13 @@ internal static class CliApp
             error = SecretRedaction.SafeMessage(ex);
             return false;
         }
-        modeLabel = "公开读取: " + (string.IsNullOrWhiteSpace(baseUrl)
-            ? PackageIdentity.DefaultPublicBaseUrl : baseUrl);
         return true;
     }
 
     static bool TryOpenRemote(string configPath, Dictionary<string, string> options, CliHooks? hooks,
-        bool write, out IObjectStore? store, out string modeLabel, out string? error)
+        out IObjectStore? store, out string? error)
     {
         store = null;
-        modeLabel = "";
         error = null;
         R2Credentials credentials;
         try
@@ -285,8 +280,6 @@ internal static class CliApp
             error = SecretRedaction.SafeMessage(ex);
             return false;
         }
-        modeLabel = $"R2 桶: {credentials.Bucket} @ {credentials.Endpoint.Authority}";
-        if (!write) modeLabel = "公开读取";
         return true;
     }
 
@@ -294,45 +287,15 @@ internal static class CliApp
         new(credentials, hooks?.Handler, disposeHandler: hooks?.Handler is null, hooks?.Clock, baseUrl,
             hooks?.PublicReadTimeout);
 
-    static bool TryStorageSelection(Dictionary<string, string> options, bool write,
-        out string? storeRoot, out string? configPath, out string? error)
+    static bool RejectStore(Dictionary<string, string> options, out string? error)
     {
-        storeRoot = null;
-        configPath = null;
-        error = null;
-        bool hasStore = options.TryGetValue("store", out storeRoot);
-        bool hasConfig = options.TryGetValue("config", out configPath);
-        if (hasStore && options.ContainsKey("base-url"))
+        if (options.ContainsKey("store"))
         {
-            error = "本地存储不能同时使用 --base-url";
-            storeRoot = null;
-            configPath = null;
-            return false;
-        }
-        if (write)
-        {
-            if (hasStore == hasConfig)
-            {
-                error = "必须且只能指定一种写入存储: --store <dir>（本地）或 --config <file>（R2）";
-                storeRoot = null;
-                configPath = null;
-                return false;
-            }
+            error = StoreRemoved;
             return true;
         }
-        if (hasStore && hasConfig)
-        {
-            error = "读取不能同时使用 --store 与 --config";
-            storeRoot = null;
-            configPath = null;
-            return false;
-        }
-        if (!hasStore)
-        {
-            storeRoot = null;
-            configPath = null;
-        }
-        return true;
+        error = null;
+        return false;
     }
 
     static void EnsureParentDirectory(string destination)
@@ -342,12 +305,11 @@ internal static class CliApp
             Directory.CreateDirectory(parent.FullName);
     }
 
-    static int ReportOperation(OperationResult result, string? modeLabel)
+    static int ReportOperation(OperationResult result)
     {
         if (result.Succeeded || result.AlreadyExists)
         {
             Console.WriteLine(result.Message);
-            if (!string.IsNullOrEmpty(modeLabel)) Console.WriteLine(modeLabel);
             return 0;
         }
         var where = string.IsNullOrEmpty(result.Field) ? "" : $" ({result.Field})";
@@ -419,34 +381,34 @@ internal static class CliApp
   superdepot-cli <command> [options]
 
 命令:
-  register <key> --type <type> (--store <dir> | --config <file>) [--base-url <url>]
+  register <key> --type <type> --config <file> [--base-url <url>]
       注册包定义（只有 key 和 type），并更新包目录。重复注册不会覆盖。不产生版本。
+      必须提供 --config；缺少时在发出请求前以退出码 2 报错。
 
-  unregister <key> (--store <dir> | --config <file>) [--base-url <url>]
-      删除定义并更新包目录。本地须带与注册相同的 --store；远端须带 --config。
-      默认保留历史版本包、索引和版本目录。
+  unregister <key> --config <file> [--base-url <url>]
+      删除定义并更新包目录。必须提供 --config。默认保留历史版本包、索引和版本目录。
 
   validate <目录|包文件>
       校验本地目录、ZIP 或 SDPK。不写入存储。
 
-  publish <目录|包文件> --key <key> (--store <dir> | --config <file>) [--version <ver>] [--base-url <url>]
+  publish <目录|包文件> --key <key> --config <file> [--version <ver>] [--base-url <url>]
       先读取已注册定义，再把完整包写成固实 LZMA（SDPK），并更新版本目录。
       目录本身就是包根。版本来自 superdepot.json；--version 必须与清单一致。
-      已发布的版本不会被覆盖。
+      已发布的版本不会被覆盖。必须提供 --config。
 
-  list-packages [--store <dir>] [--base-url <url>]
-      读取当前已注册包列表。省略 --store 时匿名读远端。
+  list-packages [--base-url <url>]
+      匿名读取当前已注册包列表。不使用 --config。
 
-  list-versions <key> [--store <dir>] [--base-url <url>]
-      读取某包已发布版本列表，含注销后仍保留的历史版本。
+  list-versions <key> [--base-url <url>]
+      匿名读取某包已发布版本列表，含注销后仍保留的历史版本。
 
-  registration <key> [--store <dir>] [--base-url <url>]
-      查询是否已注册。本地查询须带与注册相同的 --store。
+  registration <key> [--base-url <url>]
+      匿名查询是否已注册。
 
-  get <key> <destination> --version <ver> [--store <dir>] [--base-url <url>] [--sha256 <hex>]
+  get <key> <destination> --version <ver> [--base-url <url>] [--sha256 <hex>]
       按版本下载完整包，并按包根解压全部文件（含 superdepot.json、文档等）。
-      不使用 --config。远程读取是匿名 HTTP，默认基址
-      https://superdepot-files.ra3superwb.com
+      匿名 HTTP，默认基址 https://superdepot-files.ra3superwb.com
+      不使用 --config。
 
   import <目录|包文件> <destination> [--sha256 <hex>]
       校验本地包后，只导入 luaDir 下的小写 .lua 文件。
@@ -460,15 +422,12 @@ internal static class CliApp
 退出码:
   0  成功，或目标已存在且未覆盖；registration 在未注册时也返回 0
   1  校验失败、发布未完成、查询失败或 IO 错误
-  2  用法错误
+  2  用法错误（含传入已移除的 --store，或写入缺少 --config）
 
-存储:
-  --store     本地仓库目录（相对当前工作目录）。注册、注销、查询、下载请用同一路径。
-              省略时 list/get/registration 访问远端公开基址；register/publish/unregister
-              则必须改用 --config。
-  --config    本机 JSON 写入凭证（不读环境变量）。用于远端 register/publish/unregister。
-  --base-url  替换匿名读取基址。不能与 --store 同时使用。
-  同一写入命令不能同时使用 --store 与 --config。
+选项:
+  --config    本机 JSON 写入凭证（不读环境变量）。用于 register/publish/unregister。
+  --base-url  替换匿名读取基址。
+  --store     已移除。传入任意命令时都会拒绝，避免误操作远端。
   旧版 packages/{key} 与 index/{key}.sha256 不能当作注册记录或版本索引。
   日志与错误信息会脱敏，不会回显密钥。");
     }

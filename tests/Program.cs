@@ -30,16 +30,16 @@ async Task LocalMatrix(string root)
     WriteTree(source, Sample());
     var store = Path.Combine(root, "store");
 
-    var missing = await Run(null, "publish", source, "--key", Key, "--store", store);
+    var missing = await Run(LocalHooks(store), "publish", source, "--key", Key);
     Check(missing.Code == 1 && missing.Err.Contains("NOT_REGISTERED", StringComparison.Ordinal) &&
           !File.Exists(PackagePath(store, Version)), "cli row3 publish before register", missing.Err);
 
-    var registered = await Run(null, "register", Key, "--type", "lua-library", "--store", store);
+    var registered = await Run(LocalHooks(store), "register", Key, "--type", "lua-library");
     var definition = File.ReadAllBytes(Path.Combine(store, "definitions", "demo", "score.json"));
     Check(registered.Code == 0 && Encoding.UTF8.GetString(definition) ==
           "{\"key\":\"demo/score\",\"type\":\"lua-library\"}", "cli row3 register", registered.Err);
 
-    var again = await Run(null, "register", Key, "--type", "lua-library", "--store", store);
+    var again = await Run(LocalHooks(store), "register", Key, "--type", "lua-library");
     Check(again.Code == 0 && again.Out.Contains("已存在", StringComparison.Ordinal) &&
           File.ReadAllBytes(Path.Combine(store, "definitions", "demo", "score.json")).SequenceEqual(definition),
         "cli row3 duplicate register", again.Out);
@@ -52,7 +52,7 @@ async Task LocalMatrix(string root)
     await RejectPublish(store, source, ManifestJson(key: "other/score"), "KEY_MISMATCH", "cli row2 changed key");
     await RejectPublish(store, source, ManifestJson(luaDir: "missing"), "LUA_DIR_MISSING", "cli row2 broken luaDir");
 
-    var published = await Run(null, "publish", source, "--key", Key, "--store", store);
+    var published = await Run(LocalHooks(store), "publish", source, "--key", Key);
     Check(published.Code == 0 && published.Out.Contains("version=1.2.0", StringComparison.Ordinal),
         "cli row2 legal publish", published.Err);
     var stored = File.ReadAllBytes(PackagePath(store, Version));
@@ -61,13 +61,13 @@ async Task LocalMatrix(string root)
           entries["superdepot.json"].SequenceEqual(File.ReadAllBytes(Path.Combine(source, "superdepot.json"))),
         "cli row4/5 directory keeps manifest, hidden file and original bytes");
 
-    var repeat = await Run(null, "publish", source, "--key", Key, "--store", store);
+    var repeat = await Run(LocalHooks(store), "publish", source, "--key", Key);
     Check(repeat.Code == 0 && repeat.Out.Contains("未覆盖", StringComparison.Ordinal) &&
           File.ReadAllBytes(PackagePath(store, Version)).SequenceEqual(stored),
         "cli row3 repeat publish", repeat.Out);
 
     var downloaded = Path.Combine(root, "downloaded");
-    var got = await Run(null, "get", Key, downloaded, "--version", Version, "--store", store);
+    var got = await Run(LocalHooks(store), "get", Key, downloaded, "--version", Version);
     var files = Directory.GetFiles(downloaded, "*", SearchOption.AllDirectories)
         .Select(p => Path.GetRelativePath(downloaded, p).Replace('\\', '/'))
         .OrderBy(p => p, StringComparer.Ordinal).ToArray();
@@ -90,20 +90,20 @@ async Task LocalMatrix(string root)
     var nextSource = Path.Combine(root, "next");
     WriteTree(nextSource, Sample("1.2.1", "return 9\n"));
     var nextStore = Path.Combine(root, "store2");
-    Check((await Run(null, "register", Key, "--type", "lua-library", "--store", nextStore)).Code == 0, "cli row5 register");
-    Check((await Run(null, "publish", nextSource, "--key", Key, "--store", nextStore)).Code == 0, "cli row5 publish directory");
+    Check((await Run(LocalHooks(nextStore), "register", Key, "--type", "lua-library")).Code == 0, "cli row5 register");
+    Check((await Run(LocalHooks(nextStore), "publish", nextSource, "--key", Key)).Code == 0, "cli row5 publish directory");
 
     var zip = Path.Combine(root, "score.zip");
     File.WriteAllBytes(zip, ZipOf(Sample("1.2.1", "return 9\n")));
     var zipStore = Path.Combine(root, "store-zip");
-    Check((await Run(null, "register", Key, "--type", "lua-library", "--store", zipStore)).Code == 0, "cli row5 register zip");
-    Check((await Run(null, "publish", zip, "--key", Key, "--store", zipStore)).Code == 0, "cli row5 publish zip");
+    Check((await Run(LocalHooks(zipStore), "register", Key, "--type", "lua-library")).Code == 0, "cli row5 register zip");
+    Check((await Run(LocalHooks(zipStore), "publish", zip, "--key", Key)).Code == 0, "cli row5 publish zip");
 
     var sdpk = Path.Combine(root, "score.sdpk");
     File.WriteAllBytes(sdpk, PackageCodec.ToStoredPackage(File.ReadAllBytes(zip)));
     var sdpkStore = Path.Combine(root, "store-sdpk");
-    Check((await Run(null, "register", Key, "--type", "lua-library", "--store", sdpkStore)).Code == 0, "cli row5 register sdpk");
-    Check((await Run(null, "publish", sdpk, "--key", Key, "--store", sdpkStore)).Code == 0, "cli row5 publish sdpk");
+    Check((await Run(LocalHooks(sdpkStore), "register", Key, "--type", "lua-library")).Code == 0, "cli row5 register sdpk");
+    Check((await Run(LocalHooks(sdpkStore), "publish", sdpk, "--key", Key)).Code == 0, "cli row5 publish sdpk");
     Check(SameEntries(Entries(File.ReadAllBytes(PackagePath(nextStore, "1.2.1"))),
             Entries(File.ReadAllBytes(PackagePath(zipStore, "1.2.1")))) &&
           SameEntries(Entries(File.ReadAllBytes(PackagePath(zipStore, "1.2.1"))),
@@ -114,8 +114,8 @@ async Task LocalMatrix(string root)
     WriteTree(danger, Sample());
     File.CreateSymbolicLink(Path.Combine(danger, "escape"), "/etc/hosts");
     var dangerStore = Path.Combine(root, "store-danger");
-    Check((await Run(null, "register", Key, "--type", "lua-library", "--store", dangerStore)).Code == 0, "cli row5 register danger");
-    var rejected = await Run(null, "publish", danger, "--key", Key, "--store", dangerStore);
+    Check((await Run(LocalHooks(dangerStore), "register", Key, "--type", "lua-library")).Code == 0, "cli row5 register danger");
+    var rejected = await Run(LocalHooks(dangerStore), "publish", danger, "--key", Key);
     Check(rejected.Code == 1 && rejected.Err.Contains("INVALID_ENTRY", StringComparison.Ordinal) &&
           !File.Exists(PackagePath(dangerStore, Version)), "cli row5 symlink writes nothing", rejected.Err);
 
@@ -123,7 +123,7 @@ async Task LocalMatrix(string root)
     Directory.CreateDirectory(Path.Combine(legacy, "packages", "demo"));
     File.WriteAllBytes(Path.Combine(legacy, "packages", "demo", "score"), stored);
     var legacyOut = Path.Combine(root, "legacy-out");
-    var legacyGet = await Run(null, "get", Key, legacyOut, "--version", Version, "--store", legacy);
+    var legacyGet = await Run(LocalHooks(legacy), "get", Key, legacyOut, "--version", Version);
     Check(legacyGet.Code == 1 && legacyGet.Err.Contains("INDEX_MISSING", StringComparison.Ordinal) &&
           !Directory.Exists(legacyOut) && File.Exists(Path.Combine(legacy, "packages", "demo", "score")),
         "cli old versionless object is not an index", legacyGet.Err);
@@ -135,54 +135,54 @@ async Task LocalMatrix(string root)
     Directory.CreateDirectory(Path.Combine(blocked, "packages", "demo"));
     var legacyFile = Path.Combine(blocked, "packages", "demo", "score");
     File.WriteAllBytes(legacyFile, new byte[] { 1, 2, 3 });
-    var blockedPublish = await Run(null, "publish", Path.Combine(root, "score"), "--key", Key, "--store", blocked);
+    var blockedPublish = await Run(LocalHooks(blocked), "publish", Path.Combine(root, "score"), "--key", Key);
     Check(blockedPublish.Code == 1 && blockedPublish.Err.Contains("PACKAGE_WRITE_FAILED", StringComparison.Ordinal) &&
           File.ReadAllBytes(legacyFile).SequenceEqual(new byte[] { 1, 2, 3 }) &&
           !File.Exists(PackagePath(blocked, Version)),
         "cli old package file is kept and blocks the version path", blockedPublish.Err);
 
     var catalog = Path.Combine(root, "catalog-store");
-    var emptyList = await Run(null, "list-packages", "--store", catalog);
+    var emptyList = await Run(LocalHooks(catalog), "list-packages");
     Check(emptyList.Code == 0 && !emptyList.Out.Contains('\t'), "cli row7 empty package list", emptyList.Out);
     const string other = "demo/alpha";
-    Check((await Run(null, "register", other, "--type", "lua-library", "--store", catalog)).Code == 0, "cli row7 register B");
-    Check((await Run(null, "register", Key, "--type", "lua-library", "--store", catalog)).Code == 0, "cli row7 register A");
-    var listed = await Run(null, "list-packages", "--store", catalog);
+    Check((await Run(LocalHooks(catalog), "register", other, "--type", "lua-library")).Code == 0, "cli row7 register B");
+    Check((await Run(LocalHooks(catalog), "register", Key, "--type", "lua-library")).Code == 0, "cli row7 register A");
+    var listed = await Run(LocalHooks(catalog), "list-packages");
     Check(listed.Code == 0 && listed.Out.Contains(other + "\tlua-library", StringComparison.Ordinal) &&
           listed.Out.Contains(Key + "\tlua-library", StringComparison.Ordinal),
         "cli row7 list packages", listed.Out);
-    var status = await Run(null, "registration", Key, "--store", catalog);
+    var status = await Run(LocalHooks(catalog), "registration", Key);
     Check(status.Code == 0 && status.Out.StartsWith("registered\tlua-library", StringComparison.Ordinal),
         "cli row7 registration", status.Out);
     var v1 = Path.Combine(root, "catalog-v1");
     WriteTree(v1, Sample("1.0.0"));
     var v2 = Path.Combine(root, "catalog-v2");
     WriteTree(v2, Sample("1.0.1", "return 2\n"));
-    Check((await Run(null, "publish", v1, "--key", Key, "--store", catalog)).Code == 0, "cli row7 publish 1.0.0");
-    Check((await Run(null, "publish", v2, "--key", Key, "--store", catalog)).Code == 0, "cli row7 publish 1.0.1");
-    var versions = await Run(null, "list-versions", Key, "--store", catalog);
+    Check((await Run(LocalHooks(catalog), "publish", v1, "--key", Key)).Code == 0, "cli row7 publish 1.0.0");
+    Check((await Run(LocalHooks(catalog), "publish", v2, "--key", Key)).Code == 0, "cli row7 publish 1.0.1");
+    var versions = await Run(LocalHooks(catalog), "list-versions", Key);
     Check(versions.Code == 0 && versions.Out.Contains("1.0.0", StringComparison.Ordinal) &&
           versions.Out.Contains("1.0.1", StringComparison.Ordinal),
         "cli row7 list versions", versions.Out);
     var oldPackage = File.ReadAllBytes(PackagePath(catalog, "1.0.0"));
-    Check((await Run(null, "unregister", Key, "--store", catalog)).Code == 0, "cli row7 unregister");
-    var afterList = await Run(null, "list-packages", "--store", catalog);
+    Check((await Run(LocalHooks(catalog), "unregister", Key)).Code == 0, "cli row7 unregister");
+    var afterList = await Run(LocalHooks(catalog), "list-packages");
     Check(afterList.Code == 0 && afterList.Out.Contains(other + "\tlua-library", StringComparison.Ordinal) &&
           !afterList.Out.Contains(Key + "\t", StringComparison.Ordinal),
         "cli row7 list after unregister", afterList.Out);
-    var afterReg = await Run(null, "registration", Key, "--store", catalog);
+    var afterReg = await Run(LocalHooks(catalog), "registration", Key);
     Check(afterReg.Code == 0 && afterReg.Out.StartsWith("not-registered", StringComparison.Ordinal),
         "cli row7 registration after unregister", afterReg.Out);
-    var afterVersions = await Run(null, "list-versions", Key, "--store", catalog);
+    var afterVersions = await Run(LocalHooks(catalog), "list-versions", Key);
     Check(afterVersions.Code == 0 && afterVersions.Out.Contains("1.0.0", StringComparison.Ordinal) &&
           File.ReadAllBytes(PackagePath(catalog, "1.0.0")).SequenceEqual(oldPackage),
         "cli row7 versions remain after unregister", afterVersions.Out);
     var hist = Path.Combine(root, "hist-out");
-    Check((await Run(null, "get", Key, hist, "--version", "1.0.0", "--store", catalog)).Code == 0 &&
+    Check((await Run(LocalHooks(catalog), "get", Key, hist, "--version", "1.0.0")).Code == 0 &&
           File.Exists(Path.Combine(hist, "superdepot.json")) &&
           File.Exists(Path.Combine(hist, "src/lua/score/init.lua")),
         "cli row7 historical get after unregister");
-    Check((await Run(null, "register", Key, "--type", "lua-library", "--store", catalog)).Code == 0,
+    Check((await Run(LocalHooks(catalog), "register", Key, "--type", "lua-library")).Code == 0,
         "cli row7 re-register");
 }
 
@@ -192,7 +192,7 @@ async Task RejectPublish(string store, string source, string manifest, string co
     WriteTree(dir, Sample());
     File.WriteAllBytes(Path.Combine(dir, "superdepot.json"), Encoding.UTF8.GetBytes(manifest));
     var before = File.Exists(PackagePath(store, Version)) ? File.ReadAllBytes(PackagePath(store, Version)) : null;
-    var result = await Run(null, "publish", dir, "--key", Key, "--store", store);
+    var result = await Run(LocalHooks(store), "publish", dir, "--key", Key);
     var after = File.Exists(PackagePath(store, Version)) ? File.ReadAllBytes(PackagePath(store, Version)) : null;
     var unchanged = (before == null && after == null) ||
                     (before != null && after != null && before.SequenceEqual(after));
@@ -201,9 +201,22 @@ async Task RejectPublish(string store, string source, string manifest, string co
 
 async Task RemoteMatrix()
 {
+    var rejectStore = new FakeR2();
+    var storeOnGet = await Run(Hooks(rejectStore), "get", Key, Path.Combine(root, "store-reject"),
+        "--version", Version, "--store", "./store", "--base-url", "https://files.test.local/");
+    Check(storeOnGet.Code == 2 && storeOnGet.Err.Contains("--store 已移除", StringComparison.Ordinal) &&
+          rejectStore.Hits.Count == 0,
+        "cli rejects --store on get before request", storeOnGet.Err);
+    var storeOnRegister = await Run(Hooks(rejectStore), "register", Key, "--type", "lua-library",
+        "--store", "./store", "--config", WriteConfig(root, "AKIA_IGNORE", "secret-ignore-value-xxxx"));
+    Check(storeOnRegister.Code == 2 && storeOnRegister.Err.Contains("--store 已移除", StringComparison.Ordinal) &&
+          rejectStore.Hits.Count == 0,
+        "cli rejects --store on register before request", storeOnRegister.Err);
+
     var noCreds = new FakeR2();
     var bare = await Run(Hooks(noCreds), "register", Key, "--type", "lua-library", "--base-url", "https://files.test.local/");
-    Check(bare.Code == 2 && noCreds.Hits.Count == 0, "cli row6 no credentials send nothing", bare.Err);
+    Check(bare.Code == 2 && noCreds.Hits.Count == 0 && bare.Err.Contains("--config", StringComparison.Ordinal),
+        "cli row6 no credentials send nothing", bare.Err);
 
     Environment.SetEnvironmentVariable("AWS_ACCESS_KEY_ID", "from-env-access");
     Environment.SetEnvironmentVariable("AWS_SECRET_ACCESS_KEY", "from-env-secret-should-never-be-used");
@@ -262,8 +275,10 @@ async Task RemoteMatrix()
     var pull = await Run(hooks, "get", Key, remoteOut, "--version", Version, "--base-url", "https://files.test.local/cdn");
     Check(pull.Code == 0 && File.Exists(Path.Combine(remoteOut, "superdepot.json")) &&
           File.Exists(Path.Combine(remoteOut, "src/lua/score/init.lua")) &&
-          !pull.Out.Contains("rw-secret-value", StringComparison.Ordinal),
-        "cli row6 get without config", pull.Err);
+          !pull.Out.Contains("rw-secret-value", StringComparison.Ordinal) &&
+          !pull.Out.Contains("公开读取", StringComparison.Ordinal) &&
+          !pull.Out.Contains("superdepot-files.ra3superwb.com", StringComparison.Ordinal),
+        "cli row6 get without config or public-read banner", pull.Out + pull.Err);
 
     var timeoutSite = new FakeR2 { CancelDefinitionRead = true };
     var timeout = await Run(Hooks(timeoutSite), "publish", Path.Combine(root, "score"), "--key", Key,
@@ -340,6 +355,8 @@ static async Task<(int Code, string Out, string Err)> Run(CliHooks? hooks, param
 }
 
 static CliHooks Hooks(FakeR2 handler) => new() { Handler = handler };
+
+static CliHooks LocalHooks(string storeRoot) => new() { Store = new LocalPackageStore(storeRoot) };
 
 static string PackagePath(string store, string version) =>
     Path.Combine(store, "packages", "demo", "score", version);
