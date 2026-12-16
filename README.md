@@ -16,7 +16,7 @@ cd SuperDepot_Client
 git submodule update --init --recursive
 ```
 
-需要已安装 **.NET 8 SDK**（`dotnet --list-sdks` 中有 `8.0.x`）。
+需要已安装 **.NET 8 SDK ≥ 8.0.427**（或同安全基线的更高补丁，如 8.0.428）。仓库 `global.json` 要求最低 `8.0.427`，并允许 `latestFeature` 向前滚动。
 
 Native AOT 发布还需要本机原生工具链：
 
@@ -24,6 +24,32 @@ Native AOT 发布还需要本机原生工具链：
 - Windows：Visual Studio 的「使用 C++ 的桌面开发」工作负载（链接 `native` 时使用）
 
 Native AOT **不能跨操作系统交叉编译**（例如在 macOS 上无法产出可运行的 Windows AOT 二进制）。请在各自平台上执行对应 RID 的 `publish`。
+
+### 安全工具链（GHSA-p3jp-9v83-76w9）
+
+公告：[GHSA-p3jp-9v83-76w9](https://github.com/advisories/GHSA-p3jp-9v83-76w9)（CVE-2026-111497，Brotli 解码越界写）。
+
+| 范围 | 说明 |
+| --- | --- |
+| 受影响包 | `Microsoft.DotNet.ILCompiler`（以及随其拉取的 Native AOT runtime pack） |
+| .NET 8 受影响版本 | `>= 8.0.0` 且 `< 8.0.33`（例如曾在 Windows 还原到的 `8.0.30`） |
+| .NET 8 已修复 | **`8.0.33` 起**（本仓库默认钉在 **`8.0.34`**） |
+| 本仓库相关性 | CLI 默认 **Native AOT**：解码器会链进产物；仅升级机器上的共享运行时**不够**，必须用已修复工具链重新 `publish` |
+| 暴露路径 | 仅当应用解压攻击者可控的 Brotli 数据时；本 CLI 当前只用 ZIP/`JsonDocument`，但构建仍须使用已修复 ILCompiler，避免 NU1903 与过期工具链 |
+
+`Directory.Build.props` 会：
+
+1. 打开 NuGet Audit（`NuGetAudit=true`），**不**屏蔽 `NU1903`
+2. 将 `NU1903` 提升为错误（`WarningsAsErrors`）
+3. 在还原前把 net8.0 的 `KnownILCompilerPack` / NativeAOT runtime pack 提到 `8.0.34`
+
+发布前自检（应无 NU1903，且解析到的 ILCompiler ≥ 8.0.33）：
+
+```sh
+dotnet restore src/SuperDepot.Client.csproj
+dotnet list src/SuperDepot.Client.csproj package --vulnerable --include-transitive
+# 期望：没有易受攻击的包；assets 中 Microsoft.DotNet.ILCompiler 为 8.0.34+
+```
 
 ## 构建与发布
 
