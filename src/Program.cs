@@ -34,7 +34,7 @@ static async Task<int> RunAsync(string[] args)
     catch (Exception ex) when (ex is ArgumentException or FileNotFoundException or DirectoryNotFoundException
         or UnauthorizedAccessException or IOException or InvalidOperationException)
     {
-        Console.Error.WriteLine($"错误: {ex.Message}");
+        Console.Error.WriteLine($"错误: {SecretRedaction.SafeMessage(ex)}");
         return 1;
     }
 }
@@ -59,29 +59,91 @@ static int CmdImport(string[] args)
 static async Task<int> CmdPublishAsync(string[] args)
 {
     if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 1 ||
-        !options.TryGetValue("store", out var storeRoot) || !options.TryGetValue("key", out var key))
-        return FailUsage("用法: superdepot-cli publish <package.zip> --store <dir> --key <key>");
-    var package = ReadPackage(positional[0]);
-    var store = new LocalPackageStore(storeRoot);
-    var result = await Depot.PublishAsync(store, key, package);
-    if (!result.IsValid) return Report(result, null);
-    var digest = store.TryReadDigest(key);
-    Console.WriteLine($"已发布 key={key}" + (digest is null ? "" : $" sha256={digest}"));
-    Console.WriteLine($"本地存储: {Path.GetFullPath(storeRoot)}");
-    return 0;
+        !options.TryGetValue("key", out var key))
+        return FailUsage("用法: superdepot-cli publish <package.zip> --key <key> (--store <dir> | --config <file>)");
+
+    if (!TryOpenStore(options, out var store, out var modeLabel, out var error))
+        return FailUsage(error!);
+    using (store as IDisposable)
+    {
+        var package = ReadPackage(positional[0]);
+        var result = await Depot.PublishAsync(store!, key, package);
+        if (!result.IsValid) return Report(result, null);
+
+        string? digest = null;
+        if (store is LocalPackageStore local)
+            digest = local.TryReadDigest(key);
+        else if (store is R2PackageStore r2)
+            digest = await r2.TryReadDigestAsync(key);
+
+        Console.WriteLine($"已发布 key={key}" + (digest is null ? "" : $" sha256={digest}"));
+        Console.WriteLine(modeLabel);
+        return 0;
+    }
 }
 
 static async Task<int> CmdGetAsync(string[] args)
 {
-    if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 2 ||
-        !options.TryGetValue("store", out var storeRoot))
-        return FailUsage("用法: superdepot-cli get <key> <destination> --store <dir> [--sha256 <hex>]");
-    options.TryGetValue("sha256", out var sha);
-    var store = new LocalPackageStore(storeRoot);
-    sha ??= store.TryReadDigest(positional[0]);
-    EnsureParentDirectory(positional[1]);
-    var result = await Depot.DownloadAndImportAsync(store, positional[0], positional[1], sha);
-    return Report(result, $"已拉取并导入到 {Path.GetFullPath(positional[1])}");
+    if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 2)
+        return FailUsage("用法: superdepot-cli get <key> <destination> (--store <dir> | --config <file>) [--sha256 <hex>]");
+
+    if (!TryOpenStore(options, out var store, out var modeLabel, out var error))
+        return FailUsage(error!);
+    using (store as IDisposable)
+    {
+        options.TryGetValue("sha256", out var sha);
+        if (sha is null)
+        {
+            if (store is LocalPackageStore local)
+                sha = local.TryReadDigest(positional[0]);
+            else if (store is R2PackageStore r2)
+                sha = await r2.TryReadDigestAsync(positional[0]);
+        }
+
+        EnsureParentDirectory(positional[1]);
+        var result = await Depot.DownloadAndImportAsync(store!, positional[0], positional[1], sha);
+        if (!result.IsValid) return Report(result, null);
+        Console.WriteLine($"已拉取并导入到 {Path.GetFullPath(positional[1])}");
+        Console.WriteLine(modeLabel);
+        return 0;
+    }
+}
+
+static bool TryOpenStore(Dictionary<string, string> options, out IPackageStore? store,
+    out string modeLabel, out string? error)
+{
+    store = null;
+    modeLabel = "";
+    error = null;
+    bool hasStore = options.TryGetValue("store", out var storeRoot);
+    bool hasConfig = options.TryGetValue("config", out var configPath);
+    if (hasStore == hasConfig)
+    {
+        error = "必须且只能指定一种存储: --store <dir>（本地）或 --config <file>（R2）";
+        return false;
+    }
+    if (hasStore)
+    {
+        store = new LocalPackageStore(storeRoot!);
+        modeLabel = $"本地存储: {Path.GetFullPath(storeRoot!)}";
+        return true;
+    }
+
+    var config = CliConfig.Load(configPath!);
+    R2Credentials credentials;
+    try
+    {
+        credentials = config.ToR2Credentials();
+    }
+    catch (ArgumentException ex)
+    {
+        error = "R2 配置不完整: " + SecretRedaction.SafeMessage(ex);
+        return false;
+    }
+
+    store = new R2PackageStore(credentials);
+    modeLabel = $"R2 桶: {credentials.Bucket} @ {credentials.Endpoint.Authority}";
+    return true;
 }
 
 static void EnsureParentDirectory(string destination)
@@ -167,11 +229,11 @@ static void PrintHelp()
   import <package.zip> <destination> [--sha256 <hex>]
       校验并导入到目标新目录（仅解压 luaDir 内的 .lua）。
 
-  publish <package.zip> --store <dir> --key <key>
-      校验后写入本地文件系统存储（离线 / 开发用）。
+  publish <package.zip> --key <key> (--store <dir> | --config <file>)
+      校验后发布。--store 写本地目录；--config 读本地 JSON 凭证后写入指定 R2 桶。
 
-  get <key> <destination> --store <dir> [--sha256 <hex>]
-      从本地存储下载、校验并导入。省略 --sha256 时使用索引中的摘要。
+  get <key> <destination> (--store <dir> | --config <file>) [--sha256 <hex>]
+      下载、校验并导入。省略 --sha256 时使用索引中的摘要。
 
   version
       显示客户端与运行时版本。
@@ -184,7 +246,11 @@ static void PrintHelp()
   1  校验失败或 IO 错误
   2  用法错误
 
-说明:
-  --store 指向本地目录；包保存在 packages/，摘要保存在 index/。
-  R2 对象存储接入待索引与鉴权约定落地后替换 LocalPackageStore。");
+存储:
+  --store  本地目录；包在 packages/，摘要在 index/。
+  --config 本地 JSON 配置文件（不读环境变量），字段:
+           accountId, accessKeyId, secretAccessKey, bucket,
+           可选 endpoint、region（默认 auto）。
+  同一命令不能同时使用 --store 与 --config。
+  日志与错误信息会脱敏，不会回显密钥。");
 }

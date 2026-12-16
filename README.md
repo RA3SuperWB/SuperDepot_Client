@@ -4,8 +4,8 @@
 
 - 开发 / 调试目标框架：**.NET 8**
 - **默认发布方式：Native AOT + 自包含**（产物无需预装 .NET 运行时）
-- SDK 以 git submodule 放在 `sdk/`（提交 `6b216e4`，库本身仍为 net6.0）
-- 无第三方 NuGet 依赖
+- SDK 以 git submodule 放在 `sdk/`（库本身仍为 net6.0）
+- 无第三方 NuGet 依赖（R2 走 SDK 内置 SigV4 + HttpClient）
 
 ## 准备
 
@@ -86,30 +86,44 @@ dotnet publish src\SuperDepot.Client.csproj -c Release -r win-x64 -o publish\win
 | --- | --- |
 | `validate <package.zip>` | 本地校验包 |
 | `import <package.zip> <destination> [--sha256 <hex>]` | 校验并导入到新目录 |
-| `publish <package.zip> --store <dir> --key <key>` | 校验后写入本地存储 |
-| `get <key> <destination> --store <dir> [--sha256 <hex>]` | 从本地存储拉取并导入 |
+| `publish <package.zip> --key <key> (--store <dir> \| --config <file>)` | 校验后写入本地或 R2 |
+| `get <key> <destination> (--store <dir> \| --config <file>) [--sha256 <hex>]` | 拉取并导入 |
 | `version` / `help` | 版本与用法 |
 
-`--store` 使用本地目录布局：`packages/<key>` 存 zip，`index/<key>.sha256` 存摘要。R2 接入待对象布局与鉴权约定后再替换。
+- `--store`：本地目录；`packages/<key>` 存 zip，`index/<key>.sha256` 存摘要。
+- `--config`：本机 JSON 凭证文件（**不读环境变量**）。字段见 `examples/r2.config.example.json`。
+- `--store` 与 `--config` 互斥。同一 `--key` 再 `publish` 即覆盖（更新）。
 
 ## 验证示例
 
 准备一个合法 `lua-library` 包（根目录含 `superdepot.json`，`luaDir` 内至少有一个 `.lua`），然后直接运行发布产物（**无需** `dotnet` 在 PATH 中）：
 
 ```sh
-# macOS
+# macOS — 本地存储
 ./publish/osx-arm64/superdepot-cli version
 ./publish/osx-arm64/superdepot-cli validate ./sample.zip
 ./publish/osx-arm64/superdepot-cli import ./sample.zip ./out/score
 ./publish/osx-arm64/superdepot-cli publish ./sample.zip --store ./store --key demo/score
 ./publish/osx-arm64/superdepot-cli get demo/score ./out/from-store --store ./store
+
+# macOS — R2（配置文件只含本机密钥，勿提交）
+cp examples/r2.config.example.json ./r2.config.json
+# 编辑 r2.config.json 填入真实值后：
+./publish/osx-arm64/superdepot-cli publish ./sample.zip --config ./r2.config.json --key demo/score
+./publish/osx-arm64/superdepot-cli get demo/score ./out/from-r2 --config ./r2.config.json
 ```
 
 ```powershell
-# Windows
+# Windows — 本地存储
 .\publish\win-x64\superdepot-cli.exe version
 .\publish\win-x64\superdepot-cli.exe validate .\sample.zip
 .\publish\win-x64\superdepot-cli.exe import .\sample.zip .\out\score
 .\publish\win-x64\superdepot-cli.exe publish .\sample.zip --store .\store --key demo/score
 .\publish\win-x64\superdepot-cli.exe get demo/score .\out\from-store --store .\store
+
+# Windows — R2
+Copy-Item .\examples\r2.config.example.json .\r2.config.json
+# 编辑 r2.config.json 后：
+.\publish\win-x64\superdepot-cli.exe publish .\sample.zip --config .\r2.config.json --key demo/score
+.\publish\win-x64\superdepot-cli.exe get demo/score .\out\from-r2 --config .\r2.config.json
 ```
