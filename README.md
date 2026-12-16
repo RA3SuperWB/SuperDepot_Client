@@ -90,7 +90,7 @@ dotnet publish src\SuperDepot.Client.csproj -c Release -r win-x64 -o publish\win
 | `get <key> <destination> (--store <dir> \| --config <file>) [--sha256 <hex>]` | 拉取并导入 |
 | `version` / `help` | 版本与用法 |
 
-- `--store`：本地目录；`packages/<key>` 存 zip，`index/<key>.sha256` 存摘要。
+- `--store`：本地目录。`publish` 把 ZIP 改写成固实 LZMA（魔数 `SDPK`）后写入 `packages/<key>`，`index/<key>.sha256` 是这份存储字节的摘要。`validate` / `import` 仍接受原来的 ZIP。
 - `--config`：本机 JSON 凭证文件（**不读环境变量**）。字段见 `examples/r2.config.example.json`。
 - `--store` 与 `--config` 互斥。同一 `--key` 再 `publish` 即覆盖（更新）。
 

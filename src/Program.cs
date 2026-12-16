@@ -230,10 +230,12 @@ static void PrintHelp()
       校验并导入到目标新目录（仅解压 luaDir 内的 .lua）。
 
   publish <package.zip> --key <key> (--store <dir> | --config <file>)
-      校验后发布。--store 写本地目录；--config 读本地 JSON 凭证后写入指定 R2 桶。
+      校验后发布。ZIP 会改写成固实 LZMA（SDPK）再写入。
+      --store 写本地目录；--config 读本地 JSON 凭证后写入指定 R2 桶。
 
   get <key> <destination> (--store <dir> | --config <file>) [--sha256 <hex>]
       下载、校验并导入。省略 --sha256 时使用索引中的摘要。
+      摘要是存储中的 SDPK 字节，不是发布前的 ZIP。
 
   version
       显示客户端与运行时版本。
@@ -247,7 +249,7 @@ static void PrintHelp()
   2  用法错误
 
 存储:
-  --store  本地目录；包在 packages/，摘要在 index/。
+  --store  本地目录；packages/ 存固实 LZMA 包，index/ 存该包的摘要。
   --config 本地 JSON 配置文件（不读环境变量），字段:
            accountId, accessKeyId, secretAccessKey, bucket,
            可选 endpoint、region（默认 auto）。
