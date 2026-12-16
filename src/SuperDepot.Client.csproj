@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Native AOT requires .NET 8+; SDK library remains net6.0 and is referenced as-is. -->
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Must differ from SDK assembly SuperDepot (case-insensitive NuGet project name). -->
+    <AssemblyName>superdepot-cli</AssemblyName>
+    <RootNamespace>SuperDepot.Client</RootNamespace>
+    <Version>0.2.0</Version>
+    <Description>SuperDepot CLI client for Windows and macOS (Native AOT)</Description>
+
+    <!-- Default publish: Native AOT + self-contained single native binary. -->
+    <PublishAot>true</PublishAot>
+    <SelfContained>true</SelfContained>
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode>link</TrimMode>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <DebuggerSupport>false</DebuggerSupport>
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\sdk\src\SuperDepot.csproj" />
+  </ItemGroup>
+</Project>

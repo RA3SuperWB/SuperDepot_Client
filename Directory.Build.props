@@ -1,0 +1,31 @@
+<Project>
+  <!--
+    GHSA-p3jp-9v83-76w9 / CVE-2026-111497 (.NET Brotli decoder OOB write).
+    Affects Microsoft.DotNet.ILCompiler on .NET 8 when version is >= 8.0.0 and < 8.0.33.
+    Native AOT binaries link the decoder in; updating only a shared machine runtime is not enough.
+    Keep NuGet audit on and do not suppress NU1903.
+  -->
+  <PropertyGroup>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+    <!-- Fail the build if a vulnerable package is restored; never NoWarn this code. -->
+    <WarningsAsErrors>$(WarningsAsErrors);NU1903</WarningsAsErrors>
+    <!-- Floor for patched .NET 8 Native AOT toolchain (ILCompiler + NativeAOT runtime pack). -->
+    <SuperDepotPatchedIlcVersion>8.0.34</SuperDepotPatchedIlcVersion>
+  </PropertyGroup>
+
+  <Target Name="UsePatchedNativeAotToolchain" BeforeTargets="ProcessFrameworkReferences">
+    <ItemGroup>
+      <KnownILCompilerPack Update="@(KnownILCompilerPack)">
+        <ILCompilerPackVersion Condition="'%(KnownILCompilerPack.TargetFramework)' == 'net8.0'">$(SuperDepotPatchedIlcVersion)</ILCompilerPackVersion>
+      </KnownILCompilerPack>
+      <KnownRuntimePack Update="@(KnownRuntimePack)">
+        <LatestRuntimeFrameworkVersion Condition="'%(KnownRuntimePack.TargetFramework)' == 'net8.0' AND '%(KnownRuntimePack.RuntimePackLabels)' == 'NativeAOT'">$(SuperDepotPatchedIlcVersion)</LatestRuntimeFrameworkVersion>
+      </KnownRuntimePack>
+      <KnownILLinkPack Update="@(KnownILLinkPack)">
+        <ILLinkPackVersion Condition="'%(KnownILLinkPack.TargetFramework)' == 'net8.0'">$(SuperDepotPatchedIlcVersion)</ILLinkPackVersion>
+      </KnownILLinkPack>
+    </ItemGroup>
+  </Target>
+</Project>
