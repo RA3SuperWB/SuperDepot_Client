@@ -84,46 +84,58 @@ dotnet publish src\SuperDepot.Client.csproj -c Release -r win-x64 -o publish\win
 
 | 命令 | 作用 |
 | --- | --- |
-| `validate <package.zip>` | 本地校验包 |
-| `import <package.zip> <destination> [--sha256 <hex>]` | 校验并导入到新目录 |
-| `publish <package.zip> --key <key> (--store <dir> \| --config <file>)` | 校验后写入本地或 R2 |
-| `get <key> <destination> (--store <dir> \| --config <file>) [--sha256 <hex>]` | 拉取并导入 |
+| `register <key> --type <type> --config <file> [--base-url <url>]` | 注册包定义并更新包目录。重复注册不覆盖，也不产生版本 |
+| `unregister <key> --config <file> [--base-url <url>]` | 鉴权注销：封存公开包后不可下载；重新注册可恢复 |
+| `retract <key> --version <ver> --config <file> [--base-url <url>]` | 鉴权撤回指定版本（从列表移除并删除对象） |
+| `validate <目录\|包文件>` | 本地校验目录、ZIP 或 SDPK |
+| `list-types` | 列出 SDK 支持的包类型（离线） |
+| `init <目录> --type <类型>` | 生成包根 `superdepot.json`；提示确认默认字段；不覆盖 |
+| `publish <目录\|包文件> --key <key> --config <file> [--version <ver>] [--base-url <url>]` | 先读注册定义，再写入该版本的完整包并更新版本目录 |
+| `list-packages [--base-url <url>]` | 匿名列出当前已注册包 |
+| `list-versions <key> [--base-url <url>]` | 匿名列出某包已发布版本 |
+| `registration <key> [--base-url <url>]` | 查询注册状态，区分未注册与查询失败 |
+| `get <key> <destination> [--version <ver\|latest>] [--base-url <url>] [--sha256 <hex>]` | 下载并按包根完整解压；省略版本则为 `latest` |
+| `import <目录\|包文件> <destination> [--sha256 <hex>]` | 本地包只导入 `luaDir` 下的 `.lua` |
 | `version` / `help` | 版本与用法 |
 
-- `--store`：本地目录。`publish` 把 ZIP 改写成固实 LZMA（魔数 `SDPK`）后写入 `packages/<key>`，`index/<key>.sha256` 是这份存储字节的摘要。`validate` / `import` 仍接受原来的 ZIP。
-- `--config`：本机 JSON 凭证文件（**不读环境变量**）。字段见 `examples/r2.config.example.json`。
-- `--store` 与 `--config` 互斥。同一 `--key` 再 `publish` 即覆盖（更新）。
+- 包根的 `superdepot.json` 必须带 `key`、`version` 和 `type`。`version` 是三段无前导零的数字，例如 `1.2.0`。`--version` 若出现，必须与清单一致。
+- `--config`：本机 JSON 写入凭证（**不读环境变量**）。字段见 `examples/r2.config.example.json`。`register` / `publish` / `unregister` / `retract` **必须**提供；缺少时在发出请求前以退出码 2 报错。
+- `--base-url`：替换匿名读取基址，默认 `https://superdepot-files.ra3superwb.com`。`get`、`list-*`、`registration` 不需要 `--config`。
+- `--store` 已移除：传入任意命令都会拒绝（退出码 2），且不会发请求。
+- 成功时标准输出不再打印「公开读取: …」或本地/远端存储横幅。
+- 发布目录时，该目录本身就是包根，隐藏文件和文档都会保留。`get` 按包根完整解压；`import` 只取出 `luaDir` 里的小写 `.lua`。
+- 旧布局 `packages/<key>` 与 `index/<key>.sha256` 不能当作注册记录或版本索引。
 
 ## 验证示例
 
-准备一个合法 `lua-library` 包（根目录含 `superdepot.json`，`luaDir` 内至少有一个 `.lua`），然后直接运行发布产物（**无需** `dotnet` 在 PATH 中）：
+准备一个合法 `lua-library` 目录（根目录的 `superdepot.json` 含 `key`、`version`、`type` 和 `luaDir`，代码目录内至少有一个 `.lua`），然后直接运行发布产物（**无需** `dotnet` 在 PATH 中）：
 
 ```sh
-# macOS — 本地存储
+# macOS — 匿名读取
 ./publish/osx-arm64/superdepot-cli version
-./publish/osx-arm64/superdepot-cli validate ./sample.zip
-./publish/osx-arm64/superdepot-cli import ./sample.zip ./out/score
-./publish/osx-arm64/superdepot-cli publish ./sample.zip --store ./store --key demo/score
-./publish/osx-arm64/superdepot-cli get demo/score ./out/from-store --store ./store
+./publish/osx-arm64/superdepot-cli validate ./score
+./publish/osx-arm64/superdepot-cli list-packages
+./publish/osx-arm64/superdepot-cli get demo/score ./out/from-r2 --version 1.2.0
 
-# macOS — R2（配置文件只含本机密钥，勿提交）
+# macOS — R2 写入（配置文件只含本机密钥，勿提交）
 cp examples/r2.config.example.json ./r2.config.json
 # 编辑 r2.config.json 填入真实值后：
-./publish/osx-arm64/superdepot-cli publish ./sample.zip --config ./r2.config.json --key demo/score
-./publish/osx-arm64/superdepot-cli get demo/score ./out/from-r2 --config ./r2.config.json
+./publish/osx-arm64/superdepot-cli register demo/score --type lua-library --config ./r2.config.json
+./publish/osx-arm64/superdepot-cli publish ./score --config ./r2.config.json --key demo/score
+./publish/osx-arm64/superdepot-cli unregister demo/score --config ./r2.config.json
 ```
 
 ```powershell
-# Windows — 本地存储
+# Windows — 匿名读取
 .\publish\win-x64\superdepot-cli.exe version
-.\publish\win-x64\superdepot-cli.exe validate .\sample.zip
-.\publish\win-x64\superdepot-cli.exe import .\sample.zip .\out\score
-.\publish\win-x64\superdepot-cli.exe publish .\sample.zip --store .\store --key demo/score
-.\publish\win-x64\superdepot-cli.exe get demo/score .\out\from-store --store .\store
+.\publish\win-x64\superdepot-cli.exe validate .\score
+.\publish\win-x64\superdepot-cli.exe list-packages
+.\publish\win-x64\superdepot-cli.exe get demo/score .\out\from-r2 --version 1.2.0
 
-# Windows — R2
+# Windows — R2 写入
 Copy-Item .\examples\r2.config.example.json .\r2.config.json
 # 编辑 r2.config.json 后：
-.\publish\win-x64\superdepot-cli.exe publish .\sample.zip --config .\r2.config.json --key demo/score
-.\publish\win-x64\superdepot-cli.exe get demo/score .\out\from-r2 --config .\r2.config.json
+.\publish\win-x64\superdepot-cli.exe register demo/score --type lua-library --config .\r2.config.json
+.\publish\win-x64\superdepot-cli.exe publish .\score --config .\r2.config.json --key demo/score
+.\publish\win-x64\superdepot-cli.exe unregister demo/score --config .\r2.config.json
 ```
