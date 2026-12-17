@@ -5,8 +5,9 @@ namespace SuperDepot.Client;
 /// <summary>
 /// Filesystem store with the same object keys as R2:
 /// definitions/{key}.json, packages/{key}/{version}, index/{key}/{version}.sha256,
-/// catalog/packages.json, catalog/versions/{key}.json.
-/// Creates are exclusive. Catalog puts may replace. Deletes remove definition objects.
+/// catalog/packages.json, catalog/versions/{key}.json,
+/// history/packages/{key}/{version}, history/index/{key}/{version}.sha256.
+/// Creates are exclusive. Catalog and history puts may replace.
 /// </summary>
 sealed class LocalPackageStore : IObjectStore
 {

@@ -85,7 +85,7 @@ dotnet publish src\SuperDepot.Client.csproj -c Release -r win-x64 -o publish\win
 | 命令 | 作用 |
 | --- | --- |
 | `register <key> --type <type> --config <file> [--base-url <url>]` | 注册包定义并更新包目录。重复注册不覆盖，也不产生版本 |
-| `unregister <key> --config <file> [--base-url <url>]` | 鉴权注销；注销后不可下载 |
+| `unregister <key> --config <file> [--base-url <url>]` | 鉴权注销：封存公开包后不可下载；重新注册可恢复 |
 | `retract <key> --version <ver> --config <file> [--base-url <url>]` | 鉴权撤回指定版本（从列表移除并删除对象） |
 | `validate <目录\|包文件>` | 本地校验目录、ZIP 或 SDPK |
 | `list-types` | 列出 SDK 支持的包类型（离线） |

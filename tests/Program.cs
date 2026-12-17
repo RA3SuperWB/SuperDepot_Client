@@ -194,6 +194,7 @@ async Task LocalMatrix(string root)
           versions.Out.Contains("1.0.1", StringComparison.Ordinal),
         "cli row7 list versions", versions.Out);
     var oldPackage = File.ReadAllBytes(PackagePath(catalog, "1.0.0"));
+    var oldPackage101 = File.ReadAllBytes(PackagePath(catalog, "1.0.1"));
     Check((await Run(LocalHooks(catalog), "unregister", Key)).Code == 0, "cli row7 unregister");
     var afterList = await Run(LocalHooks(catalog), "list-packages");
     Check(afterList.Code == 0 && afterList.Out.Contains(other + "\tlua-library", StringComparison.Ordinal) &&
@@ -204,8 +205,12 @@ async Task LocalMatrix(string root)
         "cli row7 registration after unregister", afterReg.Out);
     var afterVersions = await Run(LocalHooks(catalog), "list-versions", Key);
     Check(afterVersions.Code == 0 && afterVersions.Out.Contains("1.0.0", StringComparison.Ordinal) &&
-          File.ReadAllBytes(PackagePath(catalog, "1.0.0")).SequenceEqual(oldPackage),
-        "cli row7 versions remain after unregister", afterVersions.Out);
+          !File.Exists(PackagePath(catalog, "1.0.0")) &&
+          !File.Exists(PackagePath(catalog, "1.0.1")) &&
+          File.Exists(HistoryPackagePath(catalog, "1.0.0")) &&
+          File.ReadAllBytes(HistoryPackagePath(catalog, "1.0.0")).SequenceEqual(oldPackage) &&
+          File.ReadAllBytes(HistoryPackagePath(catalog, "1.0.1")).SequenceEqual(oldPackage101),
+        "cli row7 public packages sealed after unregister", afterVersions.Out);
     var hist = Path.Combine(root, "hist-out");
     var blockedGet = await Run(LocalHooks(catalog), "get", Key, hist, "--version", "1.0.0");
     Check(blockedGet.Code == 1 && blockedGet.Err.Contains("NOT_REGISTERED", StringComparison.Ordinal) &&
@@ -213,6 +218,10 @@ async Task LocalMatrix(string root)
         "cli row7 get blocked after unregister", blockedGet.Err);
     Check((await Run(LocalHooks(catalog), "register", Key, "--type", "lua-library")).Code == 0,
         "cli row7 re-register");
+    Check(File.Exists(PackagePath(catalog, "1.0.0")) &&
+          File.ReadAllBytes(PackagePath(catalog, "1.0.0")).SequenceEqual(oldPackage) &&
+          !File.Exists(HistoryPackagePath(catalog, "1.0.0")),
+        "cli row7 re-register restores sealed packages");
     var latest = Path.Combine(root, "latest-out");
     var latestGet = await Run(LocalHooks(catalog), "get", Key, latest);
     Check(latestGet.Code == 0 &&
@@ -410,6 +419,9 @@ static CliHooks LocalHooks(string storeRoot) => new() { Store = new LocalPackage
 
 static string PackagePath(string store, string version) =>
     Path.Combine(store, "packages", "demo", "score", version);
+
+static string HistoryPackagePath(string store, string version) =>
+    Path.Combine(store, "history", "packages", "demo", "score", version);
 
 static string WriteConfig(string root, string accessKey, string secret)
 {
