@@ -85,7 +85,8 @@ dotnet publish src\SuperDepot.Client.csproj -c Release -r win-x64 -o publish\win
 | 命令 | 作用 |
 | --- | --- |
 | `register <key> --type <type> --config <file> [--base-url <url>]` | 注册包定义并更新包目录。重复注册不覆盖，也不产生版本 |
-| `unregister <key> --config <file> [--base-url <url>]` | 鉴权注销。默认保留历史版本 |
+| `unregister <key> --config <file> [--base-url <url>]` | 鉴权注销；注销后不可下载 |
+| `retract <key> --version <ver> --config <file> [--base-url <url>]` | 鉴权撤回指定版本（从列表移除并删除对象） |
 | `validate <目录\|包文件>` | 本地校验目录、ZIP 或 SDPK |
 | `list-types` | 列出 SDK 支持的包类型（离线） |
 | `init <目录> --type <类型>` | 生成包根 `superdepot.json`；提示确认默认字段；不覆盖 |
@@ -93,12 +94,12 @@ dotnet publish src\SuperDepot.Client.csproj -c Release -r win-x64 -o publish\win
 | `list-packages [--base-url <url>]` | 匿名列出当前已注册包 |
 | `list-versions <key> [--base-url <url>]` | 匿名列出某包已发布版本 |
 | `registration <key> [--base-url <url>]` | 查询注册状态，区分未注册与查询失败 |
-| `get <key> <destination> --version <ver> [--base-url <url>] [--sha256 <hex>]` | 按版本下载并按包根完整解压 |
+| `get <key> <destination> [--version <ver\|latest>] [--base-url <url>] [--sha256 <hex>]` | 下载并按包根完整解压；省略版本则为 `latest` |
 | `import <目录\|包文件> <destination> [--sha256 <hex>]` | 本地包只导入 `luaDir` 下的 `.lua` |
 | `version` / `help` | 版本与用法 |
 
 - 包根的 `superdepot.json` 必须带 `key`、`version` 和 `type`。`version` 是三段无前导零的数字，例如 `1.2.0`。`--version` 若出现，必须与清单一致。
-- `--config`：本机 JSON 写入凭证（**不读环境变量**）。字段见 `examples/r2.config.example.json`。`register` / `publish` / `unregister` **必须**提供；缺少时在发出请求前以退出码 2 报错。
+- `--config`：本机 JSON 写入凭证（**不读环境变量**）。字段见 `examples/r2.config.example.json`。`register` / `publish` / `unregister` / `retract` **必须**提供；缺少时在发出请求前以退出码 2 报错。
 - `--base-url`：替换匿名读取基址，默认 `https://superdepot-files.ra3superwb.com`。`get`、`list-*`、`registration` 不需要 `--config`。
 - `--store` 已移除：传入任意命令都会拒绝（退出码 2），且不会发请求。
 - 成功时标准输出不再打印「公开读取: …」或本地/远端存储横幅。

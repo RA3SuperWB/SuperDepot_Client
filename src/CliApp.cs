@@ -45,6 +45,7 @@ internal static class CliApp
                 "init" => CmdInit(args[1..]),
                 "register" => await CmdRegisterAsync(args[1..], hooks),
                 "unregister" => await CmdUnregisterAsync(args[1..], hooks),
+                "retract" => await CmdRetractAsync(args[1..], hooks),
                 "publish" => await CmdPublishAsync(args[1..], hooks),
                 "get" => await CmdGetAsync(args[1..], hooks),
                 "list-packages" => await CmdListPackagesAsync(args[1..], hooks),
@@ -138,6 +139,20 @@ internal static class CliApp
         }
     }
 
+    static async Task<int> CmdRetractAsync(string[] args, CliHooks? hooks)
+    {
+        if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 1 ||
+            !options.TryGetValue("version", out var version))
+            return FailUsage("用法: superdepot-cli retract <key> --version <ver> --config <file> [--base-url <url>]");
+        if (!TryOpenWriteStore(options, hooks, out var store, out var error))
+            return FailUsage(error!);
+        using (store as IDisposable)
+        {
+            var result = await Depot.RetractAsync(store!, positional[0], version);
+            return ReportOperation(result);
+        }
+    }
+
     static async Task<int> CmdListPackagesAsync(string[] args, CliHooks? hooks)
     {
         if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 0)
@@ -224,13 +239,13 @@ internal static class CliApp
 
     static async Task<int> CmdGetAsync(string[] args, CliHooks? hooks)
     {
-        if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 2 ||
-            !options.TryGetValue("version", out var version))
-            return FailUsage("用法: superdepot-cli get <key> <destination> --version <ver> [--base-url <url>] [--sha256 <hex>]");
+        if (!TryParseOptions(args, out var positional, out var options) || positional.Count != 2)
+            return FailUsage("用法: superdepot-cli get <key> <destination> [--version <ver|latest>] [--base-url <url>] [--sha256 <hex>]");
         if (!TryOpenReadStore(options, hooks, out var store, out var error))
             return FailUsage(error!);
         using (store as IDisposable)
         {
+            options.TryGetValue("version", out var version);
             options.TryGetValue("sha256", out var sha);
             EnsureParentDirectory(positional[1]);
             var result = await Depot.DownloadAsync(store!, positional[0], version, positional[1], sha);
@@ -419,7 +434,10 @@ internal static class CliApp
       必须提供 --config；缺少时在发出请求前以退出码 2 报错。
 
   unregister <key> --config <file> [--base-url <url>]
-      删除定义并更新包目录。必须提供 --config。默认保留历史版本包、索引和版本目录。
+      删除定义并更新包目录。必须提供 --config。注销后不可再下载该包。
+
+  retract <key> --version <ver> --config <file> [--base-url <url>]
+      撤回已发布的具体版本：从版本目录移除，并删除索引与版本包。必须提供 --config。
 
   validate <目录|包文件>
       校验本地目录、ZIP 或 SDPK。不写入存储。
@@ -445,9 +463,9 @@ internal static class CliApp
   registration <key> [--base-url <url>]
       匿名查询是否已注册。
 
-  get <key> <destination> --version <ver> [--base-url <url>] [--sha256 <hex>]
-      按版本下载完整包，并按包根解压全部文件（含 superdepot.json、文档等）。
-      匿名 HTTP，默认基址 https://superdepot-files.ra3superwb.com
+  get <key> <destination> [--version <ver|latest>] [--base-url <url>] [--sha256 <hex>]
+      下载完整包并按包根解压。省略 --version 或传入 latest 时取当前有效最高版本。
+      包必须仍已注册。匿名 HTTP，默认基址 https://superdepot-files.ra3superwb.com
       不使用 --config。
 
   import <目录|包文件> <destination> [--sha256 <hex>]
@@ -465,7 +483,7 @@ internal static class CliApp
   2  用法错误（含传入已移除的 --store，或写入缺少 --config）
 
 选项:
-  --config    本机 JSON 写入凭证（不读环境变量）。用于 register/publish/unregister。
+  --config    本机 JSON 写入凭证（不读环境变量）。用于 register/publish/unregister/retract。
   --base-url  替换匿名读取基址。
   --store     已移除。传入任意命令时都会拒绝，避免误操作远端。
   旧版 packages/{key} 与 index/{key}.sha256 不能当作注册记录或版本索引。

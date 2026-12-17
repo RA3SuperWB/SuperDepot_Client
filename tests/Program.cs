@@ -147,9 +147,13 @@ async Task LocalMatrix(string root)
     var legacy = Path.Combine(root, "legacy");
     Directory.CreateDirectory(Path.Combine(legacy, "packages", "demo"));
     File.WriteAllBytes(Path.Combine(legacy, "packages", "demo", "score"), stored);
+    Check((await Run(LocalHooks(legacy), "register", Key, "--type", "lua-library")).Code == 0,
+        "cli old layout register");
     var legacyOut = Path.Combine(root, "legacy-out");
     var legacyGet = await Run(LocalHooks(legacy), "get", Key, legacyOut, "--version", Version);
-    Check(legacyGet.Code == 1 && legacyGet.Err.Contains("INDEX_MISSING", StringComparison.Ordinal) &&
+    Check(legacyGet.Code == 1 &&
+          (legacyGet.Err.Contains("INDEX_MISSING", StringComparison.Ordinal) ||
+           legacyGet.Err.Contains("VERSION_UNAVAILABLE", StringComparison.Ordinal)) &&
           !Directory.Exists(legacyOut) && File.Exists(Path.Combine(legacy, "packages", "demo", "score")),
         "cli old versionless object is not an index", legacyGet.Err);
 
@@ -203,12 +207,32 @@ async Task LocalMatrix(string root)
           File.ReadAllBytes(PackagePath(catalog, "1.0.0")).SequenceEqual(oldPackage),
         "cli row7 versions remain after unregister", afterVersions.Out);
     var hist = Path.Combine(root, "hist-out");
-    Check((await Run(LocalHooks(catalog), "get", Key, hist, "--version", "1.0.0")).Code == 0 &&
-          File.Exists(Path.Combine(hist, "superdepot.json")) &&
-          File.Exists(Path.Combine(hist, "src/lua/score/init.lua")),
-        "cli row7 historical get after unregister");
+    var blockedGet = await Run(LocalHooks(catalog), "get", Key, hist, "--version", "1.0.0");
+    Check(blockedGet.Code == 1 && blockedGet.Err.Contains("NOT_REGISTERED", StringComparison.Ordinal) &&
+          !Directory.Exists(hist),
+        "cli row7 get blocked after unregister", blockedGet.Err);
     Check((await Run(LocalHooks(catalog), "register", Key, "--type", "lua-library")).Code == 0,
         "cli row7 re-register");
+    var latest = Path.Combine(root, "latest-out");
+    var latestGet = await Run(LocalHooks(catalog), "get", Key, latest);
+    Check(latestGet.Code == 0 &&
+          File.ReadAllText(Path.Combine(latest, "src/lua/score/init.lua")).Contains("return 2", StringComparison.Ordinal),
+        "cli row7 get defaults to latest", latestGet.Err);
+    Check((await Run(LocalHooks(catalog), "retract", Key, "--version", "1.0.1")).Code == 0,
+        "cli row7 retract 1.0.1");
+    var versionsAfterRetract = await Run(LocalHooks(catalog), "list-versions", Key);
+    Check(versionsAfterRetract.Code == 0 && versionsAfterRetract.Out.Contains("1.0.0", StringComparison.Ordinal) &&
+          !versionsAfterRetract.Out.Contains("1.0.1", StringComparison.Ordinal),
+        "cli row7 list drops retracted version", versionsAfterRetract.Out);
+    var retracted = Path.Combine(root, "retracted-out");
+    Check((await Run(LocalHooks(catalog), "get", Key, retracted, "--version", "1.0.1")).Code == 1 &&
+          !Directory.Exists(retracted),
+        "cli row7 retracted version not downloadable");
+    var fallback = Path.Combine(root, "fallback-out");
+    var fallbackGet = await Run(LocalHooks(catalog), "get", Key, fallback, "--version", "latest");
+    Check(fallbackGet.Code == 0 &&
+          File.ReadAllText(Path.Combine(fallback, "src/lua/score/init.lua")).Contains("return 1", StringComparison.Ordinal),
+        "cli row7 latest falls back after retract", fallbackGet.Err);
 }
 
 async Task RejectPublish(string store, string source, string manifest, string code, string name)
@@ -330,9 +354,10 @@ async Task RemoteMatrix()
           indexSite.Objects.ContainsKey(PackageIdentity.PackageObject(Key, Version)),
         "cli row4 index failure", indexFail.Err);
     indexSite.FailIndexWrite = false;
-    indexSite.Objects[PackageIdentity.IndexObject(Key, Version)] =
-        Encoding.UTF8.GetBytes(Convert.ToHexString(
-            System.Security.Cryptography.SHA256.HashData(indexSite.Objects[PackageIdentity.PackageObject(Key, Version)])) + "\n");
+    var healed = await Run(Hooks(indexSite), "publish", Path.Combine(root, "score"), "--key", Key,
+        "--config", config, "--base-url", "https://files.test.local/");
+    Check(healed.Code == 0 && indexSite.Objects.ContainsKey(PackageIdentity.IndexObject(Key, Version)),
+        "cli row4 retry writes missing index", healed.Err);
     var packageKey = PackageIdentity.PackageObject(Key, Version);
     var mutated = indexSite.Objects[packageKey].ToArray();
     mutated[mutated.Length / 2] ^= 0x5a;
